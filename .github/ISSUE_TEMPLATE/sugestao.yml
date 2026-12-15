@@ -1,0 +1,15 @@
+name: Sugerir uma melhoria
+description: Conte o que facilitaria o uso do app no dia a dia.
+title: "[Sugestão] "
+body:
+  - type: textarea
+    id: contexto
+    attributes:
+      label: O que você gostaria de fazer?
+      description: Use exemplos fictícios. Não inclua dados pessoais ou links de turmas reais.
+    validations:
+      required: true
+  - type: textarea
+    id: proposta
+    attributes:
+      label: Como isso poderia funcionar no app?

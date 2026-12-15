@@ -1,0 +1,27 @@
+name: Relatar um erro
+description: Descreva o que aconteceu, sem incluir dados pessoais ou acadêmicos.
+title: "[Erro] "
+body:
+  - type: markdown
+    attributes:
+      value: "Não anexe dados reais, logs de acesso ou links privados. Para problemas de segurança, use [o canal privado](https://github.com/TchelloSimis/enhancedDisciplinas/security/advisories/new)."
+  - type: input
+    id: versoes
+    attributes:
+      label: Versões do eDisciplinas e do Android
+      placeholder: 1.0 beta 1, Android 15
+    validations:
+      required: true
+  - type: textarea
+    id: passos
+    attributes:
+      label: Como reproduzir?
+      description: Descreva o caminho pelas telas e use nomes fictícios.
+    validations:
+      required: true
+  - type: textarea
+    id: resultado
+    attributes:
+      label: O que aconteceu e o que você esperava?
+    validations:
+      required: true
