@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">eDisciplinas</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowSplashScreenBackground">@color/launcher_background</item>
+    </style>
+    <color name="launcher_background">#E8DEF8</color>
+</resources>

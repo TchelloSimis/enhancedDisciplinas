@@ -1,0 +1,278 @@
+package com.tchello.edisciplinas
+
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.security.GeneralSecurityException
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+internal enum class WatchKind { MATERIAL, TASK, FORUM, GRADE }
+internal data class WatchRule(
+    val hidden: Boolean = false,
+    val follow: Set<WatchKind> = emptySet(),
+    val notify: Set<WatchKind> = emptySet(),
+    val sections: Set<String> = emptySet(),
+    val includeNewTopics: Boolean = false,
+    val knownSections: Set<String> = emptySet()
+)
+internal data class Signal(
+    val kind: WatchKind, val key: String, val title: String, val revision: String,
+    val entryId: String? = null, val sectionKey: String? = null,
+    val fileStamp: String? = null, val fileRevision: String? = null, val fileBytes: Long? = null
+)
+internal data class News(
+    val id: String, val courseId: Long, val kind: WatchKind, val title: String,
+    val entryId: String?, val time: Long, val read: Boolean = false,
+    val fileUpdated: Boolean = false
+)
+
+/** Single process. Each operation reloads the committed snapshot under the same lock. */
+internal class WatchStore(root: File, token: String, owner: Long) {
+    private companion object {
+        const val MAX_BYTES = 16 * 1024 * 1024
+        const val VERSION = 3
+        val generations = mutableMapOf<File, Any>()
+        val base64 = Base64.getUrlEncoder().withoutPadding()
+    }
+
+    private val key = SecretKeySpec(sessionKey(token, "watch/data/$owner"), "AES")
+    private val file = File(root, "watch-" + base64.encodeToString(sessionKey(token, "watch/name/$owner"))).canonicalFile
+    private val temp = File(file.path + ".tmp")
+    private val generation = synchronized(generations) { generations.getOrPut(file) { Any() } }
+
+    private data class Scope(val courseId: Long, val kind: WatchKind)
+    private class State {
+        val rules = mutableMapOf<Long, WatchRule>()
+        // Presence, even with an empty set, means the first successful load has occurred.
+        val seen = mutableMapOf<Scope, MutableSet<String>>()
+        val feed = mutableListOf<News>()
+        val queue = mutableSetOf<String>()
+    }
+
+    private inline fun <T> locked(inactive: T, action: State.() -> T): T = synchronized(generations) {
+        if (generations[file] !== generation) inactive else load().action()
+    }
+
+    fun rules(): Map<Long, WatchRule> = locked(emptyMap()) { rules }
+
+    fun set(courseId: Long, rule: WatchRule) = locked(Unit) {
+        val material = WatchKind.MATERIAL in rule.follow && !rule.hidden
+        val sections = if (material) rule.sections.toSet() else emptySet()
+        val auto = material && rule.includeNewTopics
+        val known = when {
+            auto -> rule.knownSections + sections
+            sections.isNotEmpty() -> rule.knownSections.toSet()
+            else -> emptySet()
+        }
+        require((sections + known).all { it.isSectionOf(courseId) })
+        val normalized = rule.copy(follow = rule.follow.toSet(), notify = rule.notify intersect rule.follow,
+            sections = sections, includeNewTopics = auto, knownSections = known)
+        val old=rules[courseId] ?: WatchRule()
+        if (old == normalized) return@locked
+        if (normalized == WatchRule()) rules.remove(courseId) else rules[courseId] = normalized
+        // Starting again must not send a backlog from the disabled interval.
+        val visible = old.knownSections + normalized.knownSections + old.sections + sections
+        val scopeChanged = old.selectedSections(visible) != normalized.selectedSections(visible) ||
+            (old.sections.isEmpty() && !old.includeNewTopics) != (sections.isEmpty() && !auto)
+        fun disabled(id: Long, kind: WatchKind) = id == courseId && (normalized.hidden || kind !in normalized.follow ||
+            (kind==WatchKind.MATERIAL && scopeChanged))
+        seen.keys.removeAll { disabled(it.courseId, it.kind) }
+        feed.removeAll { disabled(it.courseId, it.kind) }
+        queue.retainAll(feed.filter {it.courseId!=courseId || it.kind in normalized.notify}.mapTo(hashSetOf()){it.id})
+        save(this)
+    }
+
+    /** Call only on successful loads. An empty list is a valid baseline, not a deletion. */
+    fun observe(courseId: Long, kind: WatchKind, signals: List<Signal>, expected:WatchRule?=null): List<News> = locked(emptyList()) {
+        val rule = rules[courseId] ?: return@locked emptyList()
+        if ((expected!=null && expected!=rule) || rule.hidden || kind !in rule.follow) return@locked emptyList()
+        val batch = signals.filter { it.kind == kind }.associateBy { it.key }
+        if (signals.isNotEmpty() && batch.isEmpty()) return@locked emptyList()
+        val scope = Scope(courseId, kind)
+        val initial = scope !in seen
+        val history = seen.getOrPut(scope) { mutableSetOf() }
+        val additions = mutableListOf<News>()
+        val now = System.currentTimeMillis()
+        val digest = MessageDigest.getInstance("SHA-256")
+        // v1/v2 stored opaque key+revision pairs only. Seed the new material identities
+        // once without replaying existing files or discarding unread/pending events.
+        val migrating = batch.isNotEmpty() && history.remove("legacy-material")
+        var dirty = initial || migrating
+        fun hash(key: String, value: String): String {
+            digest.update(key.toByteArray())
+            digest.update(0xff.toByte())
+            return base64.encodeToString(digest.digest(value.toByteArray()))
+        }
+        for (signal in batch.values) {
+            // Missing optional metadata is not a revision. Remember each dimension
+            // independently so a late response cannot roll the observed version back.
+            fun changed(field: String, value: String?): Boolean {
+                if (value == null) return false
+                val first = history.add("$field:${hash(signal.key, "")}")
+                val fresh = history.add("$field:${hash(signal.key, ":$value")}")
+                if (fresh || first) dirty = true
+                return fresh && !first
+            }
+            val stamp = changed("stamp", signal.fileStamp)
+            val revision = changed("rev", signal.fileRevision)
+            val size = changed("size", signal.fileBytes?.toString())
+            val updated = stamp || revision || size
+            val fresh = history.add(hash(signal.key, signal.revision))
+            if (fresh) dirty = true
+            val newTopic = kind == WatchKind.MATERIAL && rule.includeNewTopics &&
+                signal.sectionKey?.isSectionOf(courseId) == true && signal.sectionKey !in rule.knownSections
+            if ((fresh || updated) && ((!initial && !migrating) || newTopic)) {
+                additions += News(UUID.randomUUID().toString(), courseId, kind, signal.title, signal.entryId, now,
+                    fileUpdated = updated)
+            }
+        }
+        if (dirty) {
+            feed.addAll(0, additions)
+            if(kind in rule.notify)additions.mapTo(queue){it.id}
+            save(this)
+        }
+        if (kind in rule.notify) additions else emptyList()
+    }
+
+    fun feed(): List<News> = locked(emptyList()) { feed }
+
+    fun pending(courseId:Long):List<News> = locked(emptyList()) { feed.filter { it.courseId==courseId && it.id in queue && !it.read } }
+    fun acknowledge(ids:Set<String>)=settle(ids,false)
+    fun markRead(ids:Set<String>)=settle(ids,true)
+    private fun settle(ids:Set<String>,read:Boolean) = locked(Unit) {
+        var changed = false
+        for ((i, item) in feed.withIndex()) {
+            if(item.id !in ids)continue
+            if(queue.remove(item.id))changed=true
+            if(read && !item.read){ feed[i]=item.copy(read=true);changed=true }
+        }
+        if (changed) save(this)
+    }
+
+    /** Logout retires all existing instances for this file, including pending writers. */
+    fun clear(): Unit = synchronized(generations) {
+        if (generations[file] !== generation) return@synchronized
+        generations.remove(file)
+        try { Files.deleteIfExists(file.toPath()) } finally { Files.deleteIfExists(temp.toPath()) }
+    }
+
+    private fun load(): State {
+        if (Files.notExists(file.toPath())) return State()
+        if (file.length() !in 32L..MAX_BYTES.toLong()) return State()
+        val bytes = file.readBytes()
+        val plain = try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
+            cipher.doFinal(bytes, 12, bytes.size - 12)
+        } catch (_: GeneralSecurityException) { return State() }
+        val state = State()
+        DataInputStream(plain.inputStream()).use { input ->
+            with(input) {
+                val version=readInt()
+                if (version !in 1..VERSION) throw IOException("Unsupported watch snapshot")
+                repeat(readInt()) {
+                    val id = readLong()
+                    val hidden = readBoolean()
+                    val follow = readKinds()
+                    val alerts=readKinds() intersect follow
+                    val sections=if(version>=2) List(readInt().also {require(it in 0..100000)}) { readUTF() }.toSet() else emptySet()
+                    val auto = version >= 3 && readBoolean()
+                    val known = if (version >= 3) List(readInt().also { require(it in 0..100000) }) { readUTF() }.toSet() else emptySet()
+                    state.rules[id] = WatchRule(hidden, follow, alerts, sections, auto, known)
+                }
+                repeat(readInt()) {
+                    val scope = Scope(readLong(), WatchKind.valueOf(readUTF()))
+                    val history = mutableSetOf<String>()
+                    repeat(readInt()) { history.add(readUTF()) }
+                    if (version < 3 && scope.kind == WatchKind.MATERIAL && history.isNotEmpty()) history.add("legacy-material")
+                    state.seen[scope] = history
+                }
+                repeat(readInt()) {
+                    val item = News(readUTF(), readLong(), WatchKind.valueOf(readUTF()), readText(),
+                        if (readBoolean()) readText() else null, readLong(), readBoolean())
+                    if (version >= 2 && readBoolean()) state.queue.add(item.id)
+                    state.feed += if (version >= 3 && readBoolean()) item.copy(fileUpdated=true) else item
+                }
+                if (available() != 0) throw IOException("Invalid watch snapshot")
+            }
+        }
+        return state
+    }
+
+    private fun DataInputStream.readKinds() = List(readInt()) { WatchKind.valueOf(readUTF()) }.toSet()
+    private fun DataOutputStream.writeKinds(kinds: Set<WatchKind>) {
+        writeInt(kinds.size)
+        kinds.forEach { writeUTF(it.name) }
+    }
+    private fun DataInputStream.readText(): String {
+        val size = readInt()
+        if (size !in 0..available()) throw IOException("Invalid watch field")
+        return ByteArray(size).also { readFully(it) }.decodeToString()
+    }
+    private fun DataOutputStream.writeText(text: String) {
+        val bytes = text.toByteArray()
+        writeInt(bytes.size)
+        write(bytes)
+    }
+
+    private fun save(state: State) {
+        val buffer = ByteArrayOutputStream()
+        DataOutputStream(buffer).use { output ->
+            with(output) {
+                writeInt(VERSION)
+                writeInt(state.rules.size)
+                for ((id, rule) in state.rules) {
+                    writeLong(id)
+                    writeBoolean(rule.hidden)
+                    writeKinds(rule.follow)
+                    writeKinds(rule.notify)
+                    writeInt(rule.sections.size);rule.sections.forEach {writeUTF(it)}
+                    writeBoolean(rule.includeNewTopics)
+                    writeInt(rule.knownSections.size);rule.knownSections.forEach {writeUTF(it)}
+                }
+                writeInt(state.seen.size)
+                for ((scope, history) in state.seen) {
+                    writeLong(scope.courseId)
+                    writeUTF(scope.kind.name)
+                    writeInt(history.size)
+                    history.forEach { writeUTF(it) }
+                }
+                writeInt(state.feed.size)
+                for (item in state.feed) {
+                    writeUTF(item.id)
+                    writeLong(item.courseId)
+                    writeUTF(item.kind.name)
+                    writeText(item.title)
+                    writeBoolean(item.entryId != null)
+                    item.entryId?.let { writeText(it) }
+                    writeLong(item.time)
+                    writeBoolean(item.read);writeBoolean(item.id in state.queue);writeBoolean(item.fileUpdated)
+                }
+            }
+        }
+        if (buffer.size() > MAX_BYTES - 28) throw IOException("Watch snapshot full")
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        check(cipher.iv.size == 12)
+        val sealed = cipher.doFinal(buffer.toByteArray())
+        Files.createDirectories(file.toPath().parent)
+        try {
+            temp.outputStream().use {
+                it.write(cipher.iv)
+                it.write(sealed)
+                it.fd.sync()
+            }
+            Files.move(temp.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+        } finally { temp.delete() }
+    }
+}
