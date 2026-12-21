@@ -30,6 +30,8 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.*
 import androidx.lifecycle.repeatOnLifecycle
+import suite.updates.UpdateDot
+import suite.updates.Updates
 
 internal val c @Composable get() = MaterialTheme.colorScheme
 internal val type @Composable get() = MaterialTheme.typography
@@ -109,6 +111,9 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
         campus.reloadNews();pager.scrollToPage(0)
     }
     val obscured=campus.reportCourse!=null || campus.reading!=null || campus.portal!=null
+    val context = LocalContext.current
+    val settingsVisible = main && pager.settledPage == 4 && course == null && detail == null && !obscured
+    LaunchedEffect(settingsVisible) { if (settingsVisible) Updates.enter(context) }
     Box(Modifier.fillMaxSize().safeDrawingPadding().then(if(obscured) Modifier.clearAndSetSemantics { } else Modifier)) {
         if (campus.restoring || campus.closing || (campus.active && !campus.connected && campus.syncing)) {
             Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally) {
@@ -122,7 +127,12 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
                 NavigationRail(containerColor = c.surface) {
                     Spacer(Modifier.weight(1f))
                     listOf(Icons.Rounded.Today,Icons.Rounded.School,Icons.Rounded.Bookmarks,Icons.Rounded.Settings).forEachIndexed { i, glyph ->
-                        NavigationRailItem(dockIndex(pager.currentPage) == i, { go(i) }, { Icon(glyph, if (i == 3) "Ajustes" else Start.entries[i].label) })
+                        NavigationRailItem(dockIndex(pager.currentPage) == i, { go(i) }, {
+                            if (i == 3) Box(Modifier.size(24.dp)) {
+                                Icon(glyph, "Ajustes")
+                                UpdateDot(Modifier.align(Alignment.TopEnd))
+                            } else Icon(glyph, Start.entries[i].label)
+                        })
                     }
                     Spacer(Modifier.weight(1f))
                 }

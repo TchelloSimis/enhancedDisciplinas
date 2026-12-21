@@ -16,6 +16,7 @@ import com.tchello.edisciplinas.moodle.MoodleClient
 import com.tchello.edisciplinas.ui.StudyApp
 import kotlinx.coroutines.*
 import java.time.Instant
+import suite.updates.Updates
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<StudyModel>()
@@ -26,6 +27,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        Updates.start(this)
         val study=model // overlap Keystore and index reads with first composition
         if(state==null)receiveIntent(intent)
         enableEdgeToEdge()

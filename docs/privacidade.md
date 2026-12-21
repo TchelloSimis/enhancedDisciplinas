@@ -8,6 +8,8 @@ Ao entrar com a USP, o aplicativo abre a página institucional em uma janela web
 
 O app usa a sessão para consultar o Moodle diretamente, inclusive nas verificações de novidades. Quando você envia uma atividade, o texto e os arquivos selecionados são enviados ao Moodle. Não há servidor intermediário do projeto, SDK de anúncios ou telemetria própria. O portal e os serviços de identidade têm suas próprias políticas de registro e retenção.
 
+A consulta de atualização do aplicativo usa a API pública do GitHub. Ela não envia a sessão da USP, dados acadêmicos nem a versão instalada: a comparação ocorre no aparelho. O GitHub recebe dados de conexão, como o endereço IP. Em **Ajustes → Atualizações**, você pode desativar a verificação automática e consultar manualmente. O botão da nova versão abre a página da release; o aplicativo não instala pacotes.
+
 Ao abrir um link externo, o site de destino pode receber informações de rede, como seu endereço IP. Nos links externos do PDF, o app pede confirmação antes de abrir a página em um perfil web separado.
 
 ## O que fica no aparelho

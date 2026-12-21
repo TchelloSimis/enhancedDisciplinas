@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight.Companion.SemiBold
 import androidx.compose.ui.text.font.FontWeight.Companion.Normal
 import androidx.compose.ui.unit.dp
 import com.tchello.edisciplinas.*
+import suite.updates.UpdateSection
 
 @Composable internal fun WebButton(m: StudyModel, label: String, path: String) {
     TextButton(onClick = {m.campus.web("https://edisciplinas.usp.br/$path")}) {
@@ -112,6 +113,7 @@ import com.tchello.edisciplinas.*
                 }
             }
         }
+        item { UpdateSection() }
     }
 }
 

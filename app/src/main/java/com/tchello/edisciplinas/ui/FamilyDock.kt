@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlinx.coroutines.launch
+import suite.updates.UpdateDot
 
 private enum class DockPage(val title: String, val icon: ImageVector) {
     Today("Hoje", Icons.Rounded.Today),
@@ -167,24 +168,27 @@ fun FamilyDock(pager: PagerState, modifier: Modifier = Modifier, saved: Boolean 
                             if (pressed && !reduced) .935f else 1f,
                             spring(dampingRatio = .86f, stiffness = 1050f), label = "Pressão · ${page.title}"
                         )
-                        Canvas(
-                            contentDescription = page.title,
-                            modifier = Modifier.size(25.dp).graphicsLayer {
-                                val emphasis = weight()
-                                val scale = (1f + .04f * emphasis) * (if (reduced) 1f else pressure)
-                                scaleX = scale
-                                scaleY = scale
-                                alpha = if (pressed && reduced) .8f else 1f
-                            },
-                        ) {
-                            val tint = lerp(colors.primary, colors.onSurface, weight())
-                            val motion = arrivals[index]
-                            val phase = if (reduced) 0f else motion.phase
-                            if (phase <= 0f || phase >= 1f) {
-                                with(painter) { draw(size, colorFilter = ColorFilter.tint(tint)) }
-                            } else {
-                                motion.draw(this, tint, phase)
+                        Box(Modifier.size(25.dp)) {
+                            Canvas(
+                                contentDescription = page.title,
+                                modifier = Modifier.size(25.dp).graphicsLayer {
+                                    val emphasis = weight()
+                                    val scale = (1f + .04f * emphasis) * (if (reduced) 1f else pressure)
+                                    scaleX = scale
+                                    scaleY = scale
+                                    alpha = if (pressed && reduced) .8f else 1f
+                                },
+                            ) {
+                                val tint = lerp(colors.primary, colors.onSurface, weight())
+                                val motion = arrivals[index]
+                                val phase = if (reduced) 0f else motion.phase
+                                if (phase <= 0f || phase >= 1f) {
+                                    with(painter) { draw(size, colorFilter = ColorFilter.tint(tint)) }
+                                } else {
+                                    motion.draw(this, tint, phase)
+                                }
                             }
+                            if (page == DockPage.Settings) UpdateDot(Modifier.align(Alignment.TopEnd))
                         }
                     }
                 }
