@@ -14,8 +14,6 @@ android {
         versionName = "1.0.0-beta.2"
     }
     buildFeatures { compose = true }
-    // O detector do LiveData falha no AGP 8.7.3. O app não usa LiveData.
-    lint { disable += "NullSafeMutableLiveData" }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
