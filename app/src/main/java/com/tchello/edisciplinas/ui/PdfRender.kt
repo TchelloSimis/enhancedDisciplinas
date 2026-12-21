@@ -19,7 +19,7 @@ internal suspend fun readPdf(directory: File, load: suspend (OutputStream) -> Un
     var removed = false
     try {
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { input ->
-            val aux=if(android.os.Build.VERSION.SDK_INT<35 && android.os.ext.SdkExtensions.getExtensionVersion(31)>=13)
+            val aux=if(android.os.Build.VERSION.SDK_INT<35 && android.os.ext.SdkExtensions.getExtensionVersion(android.os.Build.VERSION_CODES.S)>=13)
                 ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY) else null
             aux.use { java.io.RandomAccessFile(file,"r").use { source ->
             file.outputStream().use { output ->
