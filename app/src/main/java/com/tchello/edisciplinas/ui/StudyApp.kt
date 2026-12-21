@@ -47,7 +47,6 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
     val campus = model.campus
     val demo = model.localMode && !campus.restoring && !campus.active && model.imported == null && !model.failedLoad
     val catalog = if (campus.active) campus.catalog else model.imported ?: remember(today, demo, model.busy) { StudyCatalog(if (demo && !model.busy) examples(today) else emptyList()) }
-    val wide = LocalConfiguration.current.screenWidthDp >= 840
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var trail by rememberSaveable(campus.connected,model.localMode) { mutableStateOf(arrayListOf(navigation.confirmed)) }
     var headerPx by remember { mutableIntStateOf(0) }
@@ -113,7 +112,8 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
     val context = LocalContext.current
     val settingsVisible = main && navigation.confirmed == 4 && course == null && detail == null && !obscured
     LaunchedEffect(settingsVisible) { if (settingsVisible) Updates.enter(context) }
-    Box(Modifier.fillMaxSize().safeDrawingPadding().then(if(obscured) Modifier.clearAndSetSemantics { } else Modifier)) {
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().then(if(obscured) Modifier.clearAndSetSemantics { } else Modifier)) {
+        val wide = useStudyRail(maxWidth.value, maxHeight.value)
         if (campus.restoring || campus.closing || (campus.active && !campus.connected && campus.syncing)) {
             Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally) {
                 CircularProgressIndicator()

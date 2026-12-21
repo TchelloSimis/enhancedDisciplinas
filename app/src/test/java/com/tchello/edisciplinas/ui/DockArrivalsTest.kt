@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DockArrivalsTest {
+    @Test fun railNeedsFourFullHeightTargetsInsideSafeBounds() {
+        assertFalse(useStudyRail(1024f, 190f))
+        assertFalse(useStudyRail(840f, 205.9f))
+        assertFalse(useStudyRail(839f, 560f))
+        assertTrue(useStudyRail(840f, 206f))
+        assertTrue(useStudyRail(920f, 400f))
+    }
+
     @Test fun tapStartsBeforePagerMovesAndDoesNotReplayAtRest() {
         val dock = DockArrivals(0)
         assertNull(dock.frame(0, idle = true))

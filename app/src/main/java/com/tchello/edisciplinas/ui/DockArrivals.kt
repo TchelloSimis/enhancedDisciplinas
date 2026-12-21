@@ -1,5 +1,9 @@
 package com.tchello.edisciplinas.ui
 
+// Four independent touch targets plus the two ends of the capsule.
+internal fun useStudyRail(widthDp: Float, heightDp: Float) =
+    widthDp >= 840f && heightDp >= 4 * 48f + 2 * 7f
+
 /** Keep physical pages for Back/cancel, logical destinations for selection and arrival. */
 internal class DockArrivals(initialPage: Int) {
     var confirmed = initialPage
