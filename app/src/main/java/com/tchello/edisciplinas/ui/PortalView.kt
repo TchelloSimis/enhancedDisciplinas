@@ -7,6 +7,7 @@ import android.view.View
 import android.view.WindowManager
 import android.webkit.*
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -15,11 +16,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.tchello.edisciplinas.Campus
-import com.tchello.edisciplinas.MainActivity
 import com.tchello.edisciplinas.Portal
 import com.tchello.edisciplinas.auth.*
 import java.io.ByteArrayInputStream
@@ -27,11 +26,11 @@ import java.io.ByteArrayInputStream
 /** Only the fixed Moodle and USP IdP origins; never hands off login redirects to the OS. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable internal fun PortalView(campus:Campus,target:Portal) {
-    val activity=LocalContext.current as MainActivity
+    val activity = checkNotNull(LocalActivity.current)
     var host by remember(target) { mutableStateOf(MOODLE_HOST) }
     var loading by remember(target) { mutableStateOf(true) }
     var problem by remember(target) { mutableStateOf<String?>(null) }
-    val web=remember(target) { WebView(activity) }
+    val web=remember(activity, target) { WebView(activity) }
     DisposableEffect(web) {
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose {
