@@ -76,7 +76,7 @@ internal fun submissionStamp(seconds: Long) = if (seconds in 1L..253402300799L)
             campus.reading==null && campus.reportCourse==null && campus.portal==null && review==null) {
             if(!sending)discard=true
         }
-        if(discard) AlertDialog(onDismissRequest={discard=false},title={Text("Descartar alterações?")},
+        if(discard) CampusAlert(onDismissRequest={discard=false},title={Text("Descartar alterações?")},
             text={Text("O que você ainda não salvou nesta tarefa será perdido.")},
             dismissButton={TextButton({discard=false}){Text("Continuar editando")}},
             confirmButton={TextButton({discard=false;close()}){Text("Descartar")}})
@@ -168,7 +168,7 @@ internal fun submissionStamp(seconds: Long) = if (seconds in 1L..253402300799L)
             }
             Button(onClick = { review = input }, modifier = Modifier.fillMaxWidth(), elevation = null, enabled = idle && !checkAgain && problem == null) { Text(action.label) }
             review?.let { pending ->
-                AlertDialog(onDismissRequest = { review = null }, title = { Text("${action.label}?") }, text = {
+                CampusAlert(onDismissRequest = { review = null }, title = { Text("${action.label}?") }, text = {
                     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(e.course, style = MaterialTheme.typography.bodyMedium)
                         Text(rules.title.ifBlank { e.title }, style = MaterialTheme.typography.titleMedium)

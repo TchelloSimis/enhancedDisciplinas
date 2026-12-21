@@ -50,6 +50,7 @@ import com.tchello.edisciplinas.*
 @Composable internal fun ContentsSheet(model:StudyModel,catalog:StudyCatalog,shelf:Shelf,close:()->Unit) {
     val groups=remember(catalog,shelf){groupLibrary(catalog.library.ready(shelf).orEmpty())}
     ModalBottomSheet(onDismissRequest=close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
+        DialogBars()
         Row(Modifier.fillMaxWidth().padding(start=24.dp,end=12.dp),verticalAlignment=Alignment.CenterVertically) {
             Text(shelf.label,Modifier.weight(1f).semantics{heading()},style=type.headlineSmall,fontWeight=SemiBold)
             IconButton(close){Icon(Icons.Rounded.Close,"Fechar")}

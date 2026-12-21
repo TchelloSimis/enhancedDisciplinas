@@ -130,12 +130,12 @@ private val memorySaver=listSaver<PaperMemory,Any>(save={ m ->
         if(book!=null){
             book.url?.let {PdfWebLink(it){book.url=null}}
             book.pageText?.let { text ->
-                AlertDialog(onDismissRequest={book.pageText=null},title={Text("Texto da página")},text={
+                CampusAlert(onDismissRequest={book.pageText=null},title={Text("Texto da página")},text={
                     if(text.isBlank()) Text("Esta página não tem texto selecionável.")
                     else SelectionContainer {Text(text,Modifier.verticalScroll(rememberScrollState()))}
                 },confirmButton={TextButton({book.pageText=null}){Text("Fechar")}})
             }
-            book.message?.let { message -> AlertDialog(onDismissRequest={book.message=null},text={Text(message)},
+            book.message?.let { message -> CampusAlert(onDismissRequest={book.message=null},text={Text(message)},
                 confirmButton={TextButton({book.message=null}){Text("Fechar")}}) }
         }
     }
@@ -158,7 +158,7 @@ private val memorySaver=listSaver<PaperMemory,Any>(save={ m ->
                 }
                 if(!b.links[b.page].isNullOrEmpty())DropdownMenuItem({Text("Links da página")},{options=false;list=true},leadingIcon={Icon(Icons.Rounded.Link,null)})
             }
-            if(list) AlertDialog(onDismissRequest={list=false},title={Text("Links da página")},text={
+            if(list) CampusAlert(onDismissRequest={list=false},title={Text("Links da página")},text={
                 Column(Modifier.verticalScroll(rememberScrollState())){
                     b.links[b.page].orEmpty().distinctBy{it.page to it.url}.forEach {link->
                         TextButton({list=false;b.follow(link)},Modifier.fillMaxWidth()){
@@ -212,7 +212,7 @@ private fun PageDialog(count: Int, dismiss: () -> Unit, go: (Int) -> Unit) {
     val focus = remember { FocusRequester() }
     var input by rememberSaveable { mutableStateOf("") }
     val index = pdfIndex(input, count)
-    AlertDialog(onDismissRequest = dismiss, title = { Text("Ir para página") }, text = {
+    CampusAlert(onDismissRequest = dismiss, title = { Text("Ir para página") }, text = {
         OutlinedTextField(input, { if (it.length <= 10 && it.all(Char::isDigit)) input = it },
             modifier = Modifier.focusRequester(focus),
             label = { Text("Página de 1 a $count") }, singleLine = true, isError = input.isNotEmpty() && index == null,

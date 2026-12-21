@@ -56,6 +56,7 @@ internal val WatchKind.label get()=when(this) {
         save()
     }
     ModalBottomSheet(onDismissRequest={open=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
+        DialogBars()
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp).padding(bottom=24.dp)) {
             Text("Acompanhar na aba Hoje",style=type.headlineMedium,fontWeight=SemiBold)
             Text(listOf(course.badge(),course.displayTitle()).filter { it.isNotBlank() }.joinToString(" · "),
@@ -167,6 +168,7 @@ internal fun WatchEdit.topicLabel(labels: Map<String, String>): String {
     var open by remember(campus.selected){mutableStateOf(false)}
     TextButton({open=true}) {Icon(Icons.Rounded.VisibilityOff,null);Spacer(Modifier.width(8.dp));Text("Ocultas (${hidden.size})")}
     if(open)ModalBottomSheet(onDismissRequest={open=false}) {
+        DialogBars()
         LazyColumn(Modifier.fillMaxWidth(),contentPadding=PaddingValues(start=22.dp,end=22.dp,bottom=30.dp)) {
             item {Text("Ocultas · ${campus.selected?.label}",style=type.headlineSmall,fontWeight=SemiBold)}
             items(hidden,key={it.id}) {course ->

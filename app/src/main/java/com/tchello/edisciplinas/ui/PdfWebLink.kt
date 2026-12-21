@@ -22,9 +22,10 @@ internal fun Context.copyPdfLink(url: String) {
 @Composable
 internal fun PdfWebLink(url: String, dismiss: () -> Unit) {
     val context = LocalContext.current
+    val appearance = LocalAppearance.current
     val link = remember(url) { safePdfLink(url) }
     var unavailable by remember(url) { mutableStateOf(false) }
-    AlertDialog(
+    CampusAlert(
         onDismissRequest = dismiss,
         title = { Text(when {
             link == null -> "Link bloqueado"
@@ -45,6 +46,7 @@ internal fun PdfWebLink(url: String, dismiss: () -> Unit) {
         confirmButton = {
             if (link != null && !unavailable) TextButton(onClick = {
                 val intent = Intent(context, PdfWebActivity::class.java).putExtra(PDF_WEB_URL, link)
+                    .putExtra(PDF_APPEARANCE, appearance.code)
                 val info = intent.resolveActivityInfo(context.packageManager, 0)
                 if (info == null || info.exported || info.processName != "${context.packageName}:pdfweb") {
                     unavailable = true

@@ -7,7 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.tchello.edisciplinas.ui.CampusTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
@@ -33,10 +33,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         window.isNavigationBarContrastEnforced = false
         setContent {
-            val dark = isSystemInDarkTheme()
-            val colors = remember(dark) { if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this) }
-            MaterialTheme(colorScheme = colors,typography=com.tchello.edisciplinas.ui.campusType) {
-                Surface(color = colors.surface) { StudyApp(study) }
+            CampusTheme(window) {
+                Surface(color = MaterialTheme.colorScheme.surface) { StudyApp(study) }
             }
         }
     }

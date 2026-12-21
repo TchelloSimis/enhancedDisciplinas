@@ -69,6 +69,12 @@ internal fun pdfWebPage(link: String): String {
     }
 }
 
+internal fun themedPdfPage(page: String, dark: Boolean): String {
+    val palette = if (dark) "color-scheme:dark;background:#121212;color:#eee" else "color-scheme:light;background:white;color:#191919"
+    val link = if (dark) "#aac7ff" else "#204fa3"
+    return page.replaceFirst("<style>", "<style>html{$palette}a,a:visited{color:$link}")
+}
+
 internal fun pdfWebHtml(html: String, link: String): String {
     val rules = Safelist.relaxed().removeTags("img").removeProtocols("a", "href", "http", "ftp", "mailto")
     val body = Jsoup.clean(html, link, rules)

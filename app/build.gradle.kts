@@ -10,8 +10,8 @@ android {
         applicationId = "com.tchello.edisciplinas"
         minSdk = 31
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.0.0-beta.1"
+        versionCode = 15
+        versionName = "1.0.0-beta.2"
     }
     buildFeatures { compose = true }
     // O detector do LiveData falha no AGP 8.7.3. O app não usa LiveData.

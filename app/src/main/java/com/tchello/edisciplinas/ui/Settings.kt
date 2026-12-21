@@ -34,7 +34,7 @@ import suite.updates.UpdateSection
     }
     fun select() { picker.launch(arrayOf("*/*")) }
     val hasCalendar = m.imported != null || m.failedLoad
-    if (confirm || replace) AlertDialog(onDismissRequest = { confirm = false; replace = false },
+    if (confirm || replace) CampusAlert(onDismissRequest = { confirm = false; replace = false },
         title = { Text(if (replace) "Substituir a agenda local?" else "Apagar a agenda local?") },
         text = { Text(if (replace) "O novo arquivo substitui os eventos salvos no app. O calendário da USP não muda." else "O app volta a mostrar exemplos. O calendário da USP não muda.") },
         confirmButton = { TextButton({ if (replace) select() else m.remove(); confirm = false; replace = false }) { Text(if (replace) "Escolher arquivo" else "Apagar") } },
@@ -113,7 +113,32 @@ import suite.updates.UpdateSection
                 }
             }
         }
+        item { ThemeSection() }
         item { UpdateSection() }
+    }
+}
+
+@Composable private fun ThemeSection() {
+    val chosen = LocalAppearance.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Column {
+        Text("Tema", Modifier.padding(start = 18.dp, bottom = 6.dp).semantics { heading() },
+            style = type.titleMedium, color = c.primary)
+        Column(Modifier.fillMaxWidth().clip(groupShape).selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Appearance.entries.forEach { mode ->
+                val selected = chosen == mode
+                Row(Modifier.fillMaxWidth().background(if (selected) c.secondaryContainer else c.surfaceContainerLow)
+                    .selectable(selected, role = Role.RadioButton) { context.chooseAppearance(mode) }
+                    .heightIn(min = 54.dp).padding(horizontal = 18.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected, onClick = null)
+                    Text(mode.label, Modifier.weight(1f), style = type.bodyLarge,
+                        color = if (selected) c.onSecondaryContainer else c.onSurface,
+                        fontWeight = if (selected) SemiBold else Normal)
+                }
+            }
+        }
     }
 }
 
@@ -128,7 +153,7 @@ import suite.updates.UpdateSection
 }
 
 @Composable private fun StartDialog(m: StudyModel, close: () -> Unit) {
-    AlertDialog(onDismissRequest = close, title = { Text("Tela inicial") }, text = {
+    CampusAlert(onDismissRequest = close, title = { Text("Tela inicial") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
             Start.entries.forEach { value ->
                 val chosen = m.start == value

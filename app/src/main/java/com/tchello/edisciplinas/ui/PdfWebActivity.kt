@@ -6,8 +6,12 @@ import android.view.View
 import android.webkit.*
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -37,14 +41,20 @@ class PdfWebActivity : ComponentActivity() {
             return
         }
         val isolated = isolatedProfile
+        enableEdgeToEdge()
+        val mode = Appearance.read(intent.getIntExtra(PDF_APPEARANCE, 0))
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this), typography = campusType) {
+            CampusTheme(window, mode) {
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.safeDrawingPadding().imePadding()) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { finish() }) { Text("Voltar") }
-                            Text(URI(link).host, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            TextButton(onClick = { copyPdfLink(link) }) { Text("Copiar link") }
+                            IconButton(onClick = { finish() }) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar")
+                            }
+                            Text(URI(link).host, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            IconButton(onClick = { copyPdfLink(link) }) {
+                                Icon(Icons.Rounded.ContentCopy, "Copiar link")
+                            }
                         }
                         if (isolated) PdfWebDocument(link)
                         else Text("Navegador indisponível", Modifier.padding(16.dp))
@@ -57,6 +67,8 @@ class PdfWebActivity : ComponentActivity() {
 
 @Composable
 private fun PdfWebDocument(link: String) {
+    val dark = LocalAppearance.current.dark(isSystemInDarkTheme())
+    var restorePosition by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var next by remember { mutableStateOf<String?>(null) }
     next?.let { PdfWebLink(it) { next = null } }
@@ -104,6 +116,12 @@ private fun PdfWebDocument(link: String) {
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                         setDownloadListener { _, _, _, _, _ -> failed = true }
                         webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView, url: String?) {
+                                val (x, y) = restorePosition ?: return
+                                restorePosition = null
+                                view.post { view.scrollTo(x, y) }
+                            }
+
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                 if (request.isForMainFrame && request.hasGesture() && request.method == "GET") {
                                     next = request.url.toString()
@@ -123,7 +141,14 @@ private fun PdfWebDocument(link: String) {
                                 return true
                             }
                         }
-                        loadDataWithBaseURL(link, page, "text/html", "UTF-8", null)
+                    }
+                },
+                update = { view ->
+                    if (view.tag != dark) {
+                        if (view.tag != null) restorePosition = view.scrollX to view.scrollY
+                        view.tag = dark
+                        view.loadDataWithBaseURL(link, themedPdfPage(page, dark), "text/html", "UTF-8", null)
+                        view.setBackgroundColor(if (dark) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
                     }
                 },
                 onReset = null,

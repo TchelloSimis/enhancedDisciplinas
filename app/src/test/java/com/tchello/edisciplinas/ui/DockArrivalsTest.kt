@@ -1,50 +1,81 @@
 package com.tchello.edisciplinas.ui
 
-import kotlinx.coroutines.flow.asFlow
-import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertEquals
+import org.junit.Assert.*
 import org.junit.Test
 
 class DockArrivalsTest {
-    private fun arrivals(initial: Int, vararg samples: Int?) = runBlocking {
-        samples.asList().asFlow().dockArrivals(initial).toList()
-    }
-
     @Test fun tapStartsBeforePagerMovesAndDoesNotReplayAtRest() {
-        val target = dockTarget(3, 0, false)
-        val tap = dockCandidate(target, false, 0, 0)
-        assertEquals(listOf(3), arrivals(0, tap))
-        val crossing = (1..4).map { dockCandidate(target, false, it, 4) }
-        assertEquals(listOf(3), arrivals(0, tap, *crossing.toTypedArray(), null, 4, 4))
+        val dock = DockArrivals(0)
+        assertNull(dock.frame(0, idle = true))
+        assertEquals(3, dock.tap(4))
+        for (page in 1..4) {
+            assertNull(dock.frame(page, idle = false))
+            assertEquals(0, dock.selected)
+        }
+        assertNull(dock.frame(4, idle = true))
+        assertEquals(3, dock.selected)
+        assertEquals(3, dock.tap(4)) // explicit retap; active cycles are guarded by DockMotion
     }
 
-    @Test fun swipeStartsOnEnteringItsTargetWithoutWaitingForSettle() {
-        val held = dockCandidate(null, true, 1, 1)
-        val released = dockCandidate(null, false, 1, 1)
-        assertEquals(emptyList<Int>(), arrivals(0, held))
-        assertEquals(listOf(1), arrivals(0, held, released))
-        assertEquals(listOf(1), arrivals(0, held, released, null, 1))
+    @Test fun swipeConfirmsOnlyAtRest() {
+        val dock = DockArrivals(0)
+        assertNull(dock.frame(1, idle = false))
+        assertEquals(0, dock.selected)
+        assertEquals(1, dock.frame(1, idle = true))
+        assertNull(dock.frame(1, idle = true))
     }
 
-    @Test fun dragBackAndCrossedPagesDoNotAnimate() {
-        val held = dockCandidate(null, true, 3, 3)
-        val back = dockCandidate(null, false, 3, 4)
-        assertEquals(emptyList<Int>(), arrivals(4, 4, held, back, 4))
-        val crossing = (3 downTo 0).map { dockCandidate(null, false, it, 0) }
-        assertEquals(listOf(0), arrivals(4, *crossing.toTypedArray(), 0))
+    @Test fun dragBackAndCancellationNeverAnnounceAnIntermediatePage() {
+        val dock = DockArrivals(4)
+        assertNull(dock.frame(3, idle = false))
+        assertNull(dock.frame(4, idle = true))
+        assertEquals(1, dock.tap(1))
+        assertNull(dock.frame(2, idle = false))
+        assertEquals(4, dock.cancel())
+        assertNull(dock.frame(4, idle = true))
+        assertEquals(3, dock.selected)
     }
 
-    @Test fun libraryIsOneDestinationEvenThroughAnInterruptedSwipe() {
-        assertEquals(emptyList<Int>(), arrivals(2, null, 3, null, 2))
-        assertEquals(emptyList<Int>(), arrivals(3, 2, 3))
-        val tap = dockCandidate(dockTarget(2, 4, true), false, 4, 4)
-        assertEquals(listOf(2, 1, 2), arrivals(4, tap, 3, null, 2, 1, null, 2, 3))
+    @Test fun libraryIsOneDestinationButCancelRestoresThePhysicalFilter() {
+        val dock = DockArrivals(2)
+        assertNull(dock.frame(3, idle = true))
+        assertEquals(2, dock.selected)
+        assertNull(dock.frame(2, idle = false))
+        assertEquals(3, dock.cancel())
+        assertNull(dock.frame(3, idle = true))
+        assertNull(dock.frame(2, idle = true))
+        assertEquals(1, dock.frame(1, idle = true))
+        assertEquals(2, dock.tap(dockTarget(2, 1, true)))
+        assertNull(dock.frame(3, idle = true))
     }
 
     @Test fun rapidRetargetNeverReplaysAnOldRequest() {
-        val first = dockCandidate(4, false, 0, 4)
-        val second = dockCandidate(1, false, 2, 4)
-        assertEquals(listOf(3, 1), arrivals(0, first, second, null, 1, 1))
+        val dock = DockArrivals(0)
+        assertEquals(3, dock.tap(4))
+        assertEquals(1, dock.tap(1))
+        assertNull(dock.frame(4, idle = false))
+        assertNull(dock.frame(1, idle = true))
+        assertEquals(1, dock.selected)
+        assertEquals(3, dock.frame(4, idle = true))
+    }
+
+    @Test fun cancelIgnoresTransientIdleUntilOriginalPhysicalPageIsRestored() {
+        val dock = DockArrivals(3)
+        dock.beginDrag()
+        assertNull(dock.frame(4, idle = true))
+        assertEquals(3, dock.cancel())
+        assertNull(dock.frame(4, idle = true))
+        assertEquals(2, dock.selected)
+        assertNull(dock.frame(3, idle = true))
+        dock.beginDrag()
+        dock.release()
+        assertEquals(3, dock.frame(4, idle = true))
+    }
+
+    @Test fun activeRetapAndReducedMotionNeverStartAnotherCycle() {
+        assertFalse(shouldPlay(1, playing = 1, running = true, reduced = false))
+        assertFalse(shouldPlay(2, playing = 1, running = true, reduced = true))
+        assertTrue(shouldPlay(1, playing = 1, running = false, reduced = false))
+        assertTrue(shouldPlay(2, playing = 1, running = true, reduced = false))
     }
 }

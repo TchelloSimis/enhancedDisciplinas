@@ -30,7 +30,6 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.*
 import androidx.lifecycle.repeatOnLifecycle
-import suite.updates.UpdateDot
 import suite.updates.Updates
 
 internal val c @Composable get() = MaterialTheme.colorScheme
@@ -40,7 +39,7 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
 
 @Composable fun StudyApp(model: StudyModel) {
     val pager = rememberPagerState(initialPage = model.initialPage) { 5 }
-    val scope = rememberCoroutineScope()
+    val navigation = rememberStudyPager(pager)
     val snack = remember { SnackbarHostState() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
@@ -50,16 +49,16 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
     val catalog = if (campus.active) campus.catalog else model.imported ?: remember(today, demo, model.busy) { StudyCatalog(if (demo && !model.busy) examples(today) else emptyList()) }
     val wide = LocalConfiguration.current.screenWidthDp >= 840
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    var trail by rememberSaveable(campus.connected,model.localMode) { mutableStateOf(arrayListOf(pager.settledPage)) }
+    var trail by rememberSaveable(campus.connected,model.localMode) { mutableStateOf(arrayListOf(navigation.confirmed)) }
     var headerPx by remember { mutableIntStateOf(0) }
     val headerVisible by remember(pager) { derivedStateOf {
         val p=pager.currentPage+pager.currentPageOffsetFraction
         p>1f && p<4f
     } }
-    fun move(page:Int) { scope.launch {
-        pager.animateScrollToPage(page,animationSpec=androidx.compose.animation.core.spring(dampingRatio=.9f,stiffness=650f))
-    } }
-    val go: (Int) -> Unit = { tab -> move(dockTarget(tab,pager.currentPage,model.filter==Shelf.SAVED)) }
+    val go: (Int) -> Unit = { tab ->
+        val target = dockTarget(tab, navigation.confirmed, model.filter == Shelf.SAVED)
+        navigation.move(target, retap = true)
+    }
     val lifecycle=androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
@@ -70,8 +69,8 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
             }
         }
     }
-    LaunchedEffect(pager.settledPage,campus.connected,model.localMode) {
-        val page=pager.settledPage
+    LaunchedEffect(navigation.confirmed,campus.connected,model.localMode) {
+        val page=navigation.confirmed
         trail=ArrayList(visitPage(trail,page))
         model.rememberPage(dockIndex(page))
         if (page in 2..3) model.filter=if(page==3)Shelf.SAVED else Shelf.ALL
@@ -79,7 +78,7 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
     }
     LaunchedEffect(model.message) { model.message?.let { snack.showSnackbar(it); model.message = null } }
     LaunchedEffect(campus.goCourses) {
-        if (campus.goCourses) { model.local(false); pager.scrollToPage(1);campus.goCourses=false }
+        if (campus.goCourses) { model.local(false); navigation.jump(1);campus.goCourses=false }
     }
     val detail = model.detail?.let { old ->
         if(!campus.active) old else remember(catalog,old) { catalog.entries.firstOrNull { it.id==old.id } }
@@ -89,12 +88,12 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
     }
     val course = model.course
     val main=(campus.connected || (model.localMode && !campus.active)) && !campus.closing && !campus.restoring
-    val searching=pager.settledPage in 2..3 && model.query.isNotEmpty()
+    val searching=navigation.confirmed in 2..3 && model.query.isNotEmpty()
     BackHandler(main && detail==null && course==null && campus.portal==null && campus.reading==null &&
         campus.reportCourse==null && (searching || trail.size>1 || pager.isScrollInProgress)) {
-        if (pager.isScrollInProgress) scope.launch { pager.scrollToPage(pager.settledPage) }
+        if (pager.isScrollInProgress) navigation.cancel()
         else if(searching) { focus.clearFocus();keyboard?.hide(); model.query = "" }
-        else if(trail.size>1) move(trail[trail.lastIndex-1])
+        else if(trail.size>1) navigation.move(trail[trail.lastIndex-1])
     }
     BackHandler(detail != null || course != null) {
         if (model.detail != null) model.detail = null else model.course = null
@@ -108,11 +107,11 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
         val term=campus.terms.entries.firstOrNull {(_,rows)->rows.any {it.id==id}}?.key?:return@LaunchedEffect
         if(campus.watchRules[id]?.hidden==true)return@LaunchedEffect
         if(campus.selected!=term)campus.switchPeriod(term) else campus.refresh()
-        campus.reloadNews();pager.scrollToPage(0)
+        campus.reloadNews();navigation.jump(0)
     }
     val obscured=campus.reportCourse!=null || campus.reading!=null || campus.portal!=null
     val context = LocalContext.current
-    val settingsVisible = main && pager.settledPage == 4 && course == null && detail == null && !obscured
+    val settingsVisible = main && navigation.confirmed == 4 && course == null && detail == null && !obscured
     LaunchedEffect(settingsVisible) { if (settingsVisible) Updates.enter(context) }
     Box(Modifier.fillMaxSize().safeDrawingPadding().then(if(obscured) Modifier.clearAndSetSemantics { } else Modifier)) {
         if (campus.restoring || campus.closing || (campus.active && !campus.connected && campus.syncing)) {
@@ -124,22 +123,11 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
             Welcome(model)
         } else Row(if (course != null || detail != null) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
             if (wide && detail == null && course == null) {
-                NavigationRail(containerColor = c.surface) {
-                    Spacer(Modifier.weight(1f))
-                    listOf(Icons.Rounded.Today,Icons.Rounded.School,Icons.Rounded.Bookmarks,Icons.Rounded.Settings).forEachIndexed { i, glyph ->
-                        NavigationRailItem(dockIndex(pager.currentPage) == i, { go(i) }, {
-                            if (i == 3) Box(Modifier.size(24.dp)) {
-                                Icon(glyph, "Ajustes")
-                                UpdateDot(Modifier.align(Alignment.TopEnd))
-                            } else Icon(glyph, Start.entries[i].label)
-                        })
-                    }
-                    Spacer(Modifier.weight(1f))
-                }
+                FamilyDock(navigation, go, Modifier.align(Alignment.CenterVertically).padding(horizontal = 12.dp), rail = true)
             }
             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                 HorizontalPager(pager, Modifier.fillMaxSize(), pageSpacing = 12.dp,
-                    flingBehavior=PagerDefaults.flingBehavior(pager,snapPositionalThreshold=.30f),
+                    flingBehavior=PagerDefaults.flingBehavior(pager,snapPositionalThreshold=.30f,snapAnimationSpec=pageSpring),
                     userScrollEnabled = detail == null && course == null) { page ->
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                         Box(Modifier.widthIn(max = 700.dp).fillMaxSize()) {
@@ -157,14 +145,14 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
                 }
                 if(headerVisible) {
                     val spacing=with(LocalDensity.current){12.dp.toPx()}
-                    LibraryHeading(model,demo,go,pager,Modifier.offset {
+                    LibraryHeading(model,demo,go,navigation,Modifier.offset {
                         val p=pager.currentPage+pager.currentPageOffsetFraction
                         val shift=p.coerceIn(2f,3f)-p
                         IntOffset((shift*(pager.layoutInfo.pageSize+spacing)).roundToInt(),0)
                     }.widthIn(max=700.dp).fillMaxWidth().onSizeChanged {headerPx=it.height})
                 }
                 if (!wide && !ime && course == null && detail == null)
-                    FamilyDock(pager, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),saved=model.filter==Shelf.SAVED)
+                    FamilyDock(navigation, go, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
             }
         }
         // Keep the originating list composed so Back restores the exact reading position.

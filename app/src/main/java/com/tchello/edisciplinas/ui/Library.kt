@@ -64,7 +64,7 @@ private val options = listOf(Shelf.ALL, Shelf.SAVED)
 
 /** Only one search field. The header stays put between shelves and follows
  * the viewport when leaving the library in either direction. */
-@Composable internal fun LibraryHeading(m:StudyModel, demo:Boolean, go:(Int)->Unit, pager:PagerState, modifier:Modifier) {
+@Composable internal fun LibraryHeading(m:StudyModel, demo:Boolean, go:(Int)->Unit, navigation:StudyPager, modifier:Modifier) {
     val keyboardUp=WindowInsets.ime.getBottom(LocalDensity.current)>0
     val short=LocalConfiguration.current.screenHeightDp<540 || keyboardUp || LocalDensity.current.fontScale>1.15f
     Column(modifier.background(c.surface).padding(horizontal=20.dp)) {
@@ -79,7 +79,7 @@ private val options = listOf(Shelf.ALL, Shelf.SAVED)
                 if(m.query.isNotEmpty())IconButton({m.query=""}){Icon(Icons.Rounded.Close,"Limpar busca")}
             },colors=TextFieldDefaults.colors(unfocusedIndicatorColor=androidx.compose.ui.graphics.Color.Transparent,
                 focusedIndicatorColor=androidx.compose.ui.graphics.Color.Transparent,unfocusedContainerColor=c.surfaceContainerHigh))
-        Spacer(Modifier.height(8.dp));LibraryTabs(options,pager);Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(8.dp));LibraryTabs(options,navigation);Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -129,11 +129,13 @@ private val options = listOf(Shelf.ALL, Shelf.SAVED)
 }
 
 // TchelloSTT SwipePages: scrollable text tabs, one full-width elastic indicator.
-@Composable private fun LibraryTabs(options:List<Shelf>,pager:PagerState) {
-    val scroll=rememberScrollState();val scope=rememberCoroutineScope()
+@Composable private fun LibraryTabs(options:List<Shelf>,navigation:StudyPager) {
+    val pager = navigation.pager
+    val scroll=rememberScrollState()
     val widths=remember(options){mutableStateMapOf<Int,Int>()}
     val bg=c.secondary;val selected=c.onSecondary;val off=c.onSurfaceVariant
-    val active=(pager.currentPage-2).coerceIn(0,1)
+    val active=(navigation.confirmed-2).coerceIn(0,1)
+    val highlighted=(pager.currentPage-2).coerceIn(0,1)
     LaunchedEffect(active,widths.size,scroll.maxValue) {
         if(widths.size==options.size && scroll.maxValue>0 && scroll.maxValue<Int.MAX_VALUE) {
             val center=(0 until active).sumOf { widths[it]?:0 }+(widths[active]?:0)/2
@@ -154,9 +156,9 @@ private val options = listOf(Shelf.ALL, Shelf.SAVED)
     }) {
         options.forEachIndexed {i,option ->
             Box(Modifier.onSizeChanged {widths[i]=it.width}.clip(CircleShape).selectable(i==active,role=Role.Tab,onClick={
-                scope.launch {pager.animateScrollToPage(2+i)}
+                navigation.move(2+i)
             }).heightIn(min=48.dp).padding(horizontal=20.dp,vertical=8.dp),contentAlignment=Alignment.Center) {
-                Text(option.label,style=type.labelLarge,fontWeight=SemiBold,maxLines=1,color=if(i==active && widths.size==options.size)selected else off)
+                Text(option.label,style=type.labelLarge,fontWeight=SemiBold,maxLines=1,color=if(i==highlighted && widths.size==options.size)selected else off)
             }
         }
     }

@@ -1,16 +1,45 @@
 package com.tchello.edisciplinas.ui
 
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
+/** Keep physical pages for Back/cancel, logical destinations for selection and arrival. */
+internal class DockArrivals(initialPage: Int) {
+    var confirmed = initialPage
+        private set
+    private var requested: Int? = null
+    private var dragging = false
+    private var restoring = false
+    val selected get() = dockIndex(confirmed)
 
-// A tap is explicit. A swipe is provisional until release and entry into its target.
-internal fun dockCandidate(requested: Int?, dragging: Boolean, current: Int, target: Int): Int? =
-    requested ?: current.takeIf { !dragging && it == target }
+    fun tap(page: Int): Int {
+        restoring = false
+        return dockIndex(page).also { requested = it }
+    }
 
-// Keep the last logical tab across drags, spring frames and Tudo ↔ Salvos.
-internal fun Flow<Int?>.dockArrivals(initialPage: Int): Flow<Int> =
-    filterNotNull().onStart { emit(initialPage) }.map { dockIndex(it) }.distinctUntilChanged().drop(1)
+    fun beginDrag() {
+        dragging = true
+        restoring = false
+        requested = null
+    }
+
+    fun release() { dragging = false }
+
+    fun frame(page: Int, idle: Boolean): Int? {
+        // Foundation may finish a scroll mutation before dispatching DragInteraction.Cancel.
+        if (dragging || !idle || (restoring && page != confirmed)) return null
+        restoring = false
+        val next = dockIndex(page)
+        val play = next != selected && next != requested
+        confirmed = page
+        requested = null
+        return next.takeIf { play }
+    }
+
+    fun cancel(): Int {
+        dragging = false
+        requested = null
+        restoring = true
+        return confirmed
+    }
+}
+
+internal fun shouldPlay(index: Int, playing: Int, running: Boolean, reduced: Boolean) =
+    !reduced && (index != playing || !running)

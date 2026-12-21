@@ -46,7 +46,7 @@ internal object Updates {
                 "EMPTY" -> label("Sem versão estável publicada", "No stable release yet")
                 "MISSING" -> label("Versão estável indisponível", "Stable release unavailable")
                 "ERROR", "LIMIT" -> if (Release.PRIVATE) label("Não foi possível consultar. Confira o Tailscale.", "Could not check. Check Tailscale.") else label("Não foi possível consultar o GitHub.","Could not reach GitHub.")
-                else -> label("Verificar versão", "Check for updates")
+                else -> label("Nenhuma consulta concluída", "Not checked yet")
             }
         }
         return Info(auto,title,state,url,busy)

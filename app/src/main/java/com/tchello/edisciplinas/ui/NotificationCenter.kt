@@ -50,13 +50,14 @@ import com.tchello.edisciplinas.*
     Dialog(onDismissRequest = ::dismiss, properties = DialogProperties(
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false
     )) {
+        DialogBars(fullScreen = true)
         Surface(Modifier.fillMaxSize(), color = c.surface) {
             Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = 700.dp).fillMaxSize().semantics { paneTitle = "Notificações" }) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(::dismiss) { Icon(Icons.Rounded.Close, "Fechar notificações") }
-                        Text("Notificações", Modifier.semantics { heading() }, style = type.titleLarge)
+                        Text("Notificações", Modifier.weight(1f).semantics { heading() }, style = type.titleLarge)
                     }
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -76,7 +77,7 @@ import com.tchello.edisciplinas.*
                 }
             }
         }
-        if (discard) AlertDialog(onDismissRequest = { discard = false },
+        if (discard) CampusAlert(onDismissRequest = { discard = false },
             title = { Text("Descartar alterações?") },
             confirmButton = { TextButton(close) { Text("Descartar") } },
             dismissButton = { TextButton({ discard = false }) { Text("Continuar editando") } })

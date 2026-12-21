@@ -10,6 +10,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -25,28 +29,38 @@ import androidx.compose.ui.unit.dp
 }
 
 @Composable internal fun UpdateDot(modifier: Modifier = Modifier) {
-    if (releaseState().url != null) {
-        val text = label("Atualização disponível", "Update available")
-        Box(modifier.offset(x=4.dp,y=(-4).dp).size(7.dp).background(MaterialTheme.colorScheme.primary,CircleShape)
-            .semantics { contentDescription = text })
+    if (releaseState().url == null) return
+    val text = label("Atualização disponível", "Update available")
+    Box(
+        modifier.offset(x = 4.5.dp, y = (-4.5).dp).size(10.dp)
+            .background(MaterialTheme.colorScheme.surface, CircleShape)
+            .semantics { contentDescription = text },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(Modifier.size(7.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
     }
 }
 
 @Composable internal fun UpdateSection() {
     val context = LocalContext.current
     val info = releaseState()
+    val action = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(info.title, style = MaterialTheme.typography.titleMedium)
-        Text(info.status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(Modifier.fillMaxWidth().heightIn(min=52.dp).toggleable(info.auto,role=Role.Switch) { Updates.auto(context,it) }, verticalAlignment=Alignment.CenterVertically) {
-            Text(label("Verificar automaticamente", "Check automatically"), Modifier.weight(1f).padding(end=8.dp))
-            Switch(checked=info.auto, onCheckedChange=null)
+        Text(info.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        Text(info.status, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(info.auto, role = Role.Switch) {
+            Updates.auto(context, it)
+        }, verticalAlignment = Alignment.CenterVertically) {
+            Text(label("Busca automática", "Check automatically"), Modifier.weight(1f).padding(end = 8.dp),
+                style = MaterialTheme.typography.bodyLarge)
+            Switch(checked = info.auto, onCheckedChange = null)
         }
-        if (info.url != null) Button(onClick={ Updates.open(context) }) {
-            Text(label("Abrir versão no GitHub", "Open release on GitHub"))
+        if (info.url != null) Button(onClick = { Updates.open(context) }, modifier = action) {
+            Text(label("Abrir versão no GitHub", "Open release on GitHub"), textAlign = TextAlign.Center)
         }
-        TextButton(onClick={ Updates.check(context,true) }, enabled=!info.busy) {
-            Text(label("Verificar agora", "Check now"))
+        TextButton(onClick = { Updates.check(context, true) }, enabled = !info.busy, modifier = action) {
+            Text(label("Verificar agora", "Check now"), textAlign = TextAlign.Center)
         }
     }
 }

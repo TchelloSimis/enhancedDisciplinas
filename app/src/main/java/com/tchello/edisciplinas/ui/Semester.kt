@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
         Coverage(campus)
     }
     if(open) ModalBottomSheet(onDismissRequest={open=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
+        DialogBars()
         Text("Semestre",Modifier.padding(start=24.dp,bottom=12.dp).semantics { heading() },style=type.headlineSmall,fontWeight=SemiBold)
         LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false).selectableGroup(),contentPadding=PaddingValues(start=16.dp,end=16.dp,bottom=18.dp)) {
             campus.terms.entries.groupBy { it.key.year }.forEach { (year,periods) ->
