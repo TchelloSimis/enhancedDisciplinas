@@ -18,6 +18,7 @@ internal object Release {
     private const val CORE = """v?$NUM\.$NUM\.$NUM"""
     private val stable = Regex(CORE)
     private val local = Regex(CORE + """(?:-([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*))?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?""")
+    fun comparable(tag: String, installed: String) = stable.matches(tag) && local.matches(installed)
     fun newer(tag: String, installed: String): Boolean {
         val t = stable.matchEntire(tag) ?: return false
         val v = local.matchEntire(installed) ?: return false

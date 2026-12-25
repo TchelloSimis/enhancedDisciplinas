@@ -15,7 +15,7 @@ enum class Shelf(val label:String) {
 }
 
 enum class Start(val label: String) {
-    TODAY("Hoje"), COURSES("Disciplinas"), LIBRARY("Biblioteca"), LAST("Última aba usada");
+    TODAY("Hoje"), COURSES("Disciplinas"), LIBRARY("Biblioteca"), LAST("Última aba de estudo");
     fun page(last: Int) = if (this == LAST) last.takeIf { it in 0..2 } ?: 0 else ordinal
     companion object { fun from(key: String?) = entries.find { it.name == key } ?: TODAY }
 }

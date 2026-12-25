@@ -12,15 +12,11 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight.Companion.SemiBold
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -96,26 +92,6 @@ private fun status(context: Context): NotificationStatus {
         }
     }
     return state
-}
-
-@Composable internal fun NotificationHealth(count: Int, status: NotificationStatus?, open: () -> Unit) {
-    val warning = status?.warning?.takeIf { count > 0 }
-    val summary = when (count) {
-        0 -> "Desativadas"
-        1 -> "1 disciplina"
-        else -> "$count disciplinas"
-    }
-    Surface(onClick = open, color = c.surfaceContainerLow, shape = groupShape, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.heightIn(min = 76.dp).padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text("Notificações", style = type.bodyLarge)
-                Text(summary, style = type.bodyMedium, color = c.primary, fontWeight = SemiBold)
-                if (warning != null) Text(warning, style = type.bodyMedium, color = c.error)
-            }
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.onSurfaceVariant)
-        }
-    }
 }
 
 // Some Android variants omit specific settings panels. Never request an exemption.

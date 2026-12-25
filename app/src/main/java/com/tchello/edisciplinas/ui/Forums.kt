@@ -21,6 +21,12 @@ import androidx.compose.ui.text.font.FontWeight.Companion.SemiBold
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tchello.edisciplinas.Campus
+import com.tchello.edisciplinas.ForumReading
+import com.tchello.edisciplinas.LastRead
+import com.tchello.edisciplinas.deniesAccess
+import com.tchello.edisciplinas.forumWindow
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import com.tchello.edisciplinas.Entry
 import com.tchello.edisciplinas.auth.previewType
 import com.tchello.edisciplinas.moodle.*
@@ -42,10 +48,12 @@ private fun Exception.forumError(): String = when (this) {
 @Composable
 internal fun Forums(campus: Campus, e: Entry, close: () -> Unit) {
     key(campus, e.courseId, e.moduleId) {
-        var selected by remember { mutableStateOf<ForumTopic?>(null) }
+        val reading = remember { campus.forumReading(e) }
+        var selected by remember { mutableStateOf(reading.selected) }
         var revision by remember { mutableIntStateOf(0) }
+        var loading by remember { mutableStateOf(selected == null) }
         val topic = selected
-        val back: () -> Unit = { if (topic == null) close() else selected = null }
+        val back: () -> Unit = { if (topic == null) close() else { selected = null; reading.selected = null } }
         BackHandler(onBack = back)
         val title = topic?.moment?.title ?: e.title
         var clipped by remember(title) { mutableStateOf(false) }
@@ -62,11 +70,12 @@ internal fun Forums(campus: Campus, e: Entry, close: () -> Unit) {
                                 maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = SemiBold,
                                 onTextLayout = { clipped = it.hasVisualOverflow })
                         }
-                        if (topic == null) FilledTonalIconButton(onClick = { revision++ }) {
+                        if (topic == null) FilledTonalIconButton(onClick = { if (!loading) { loading = true; revision++ } }, enabled = !loading) {
                             Icon(Icons.Rounded.Refresh, "Atualizar tópicos")
                         }
                     }
-                    key(revision) { ForumContents(campus, e, topic, title.takeUnless { clipped }) { selected = it } }
+                    ForumContents(campus, e, reading, topic, title.takeUnless { clipped }, revision, loading,
+                        setLoading = { loading = it }) { selected = it; reading.selected = it }
                 }
             }
         }
@@ -74,47 +83,66 @@ internal fun Forums(campus: Campus, e: Entry, close: () -> Unit) {
 }
 
 @Composable
-private fun ForumContents(campus: Campus, e: Entry, selected: ForumTopic?, visibleTitle: String?, select: (ForumTopic) -> Unit) {
-    var page by remember { mutableIntStateOf(0) }
+private fun ForumContents(campus: Campus, e: Entry, reading: ForumReading, selected: ForumTopic?,
+                          visibleTitle: String?, revision: Int, loading: Boolean,
+                          setLoading: (Boolean) -> Unit, select: (ForumTopic?) -> Unit) {
+    var append by remember(revision) { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
-    var forumId by remember { mutableStateOf<Long?>(null) }
-    var topics by remember { mutableStateOf(emptyList<ForumTopic>()) }
-    var more by remember { mutableStateOf(false) }
-    var loading by remember(page, attempt) { mutableStateOf(true) }
-    var error by remember(page, attempt) { mutableStateOf<String?>(null) }
-    var query by remember { mutableStateOf("") }
+    var snapshot by remember { mutableStateOf(reading.result) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf(reading.query) }
     val list = rememberLazyListState()
-    LaunchedEffect(page, attempt) {
+    fun failed(ex: Exception) {
+        error = ex.forumError()
+        snapshot = snapshot?.afterFailure(ex)
+        reading.result = snapshot
+        if (snapshot == null) { append = false; select(null) }
+        if (ex.deniesAccess()) { query = ""; reading.query = "" }
+    }
+    LaunchedEffect(revision, attempt) {
+        if (selected != null) return@LaunchedEffect
+        setLoading(true)
+        error = null
+        val prior = snapshot?.data
+        val next = append
+        val anchor = list.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? Long
         try {
             val course = requireNotNull(e.courseId)
-            val batch = campus.scoped(course) { token, _ ->
-                val id = forumId ?: campus.api.resolveForum(token, course, requireNotNull(e.moduleId))
-                campus.api.forumPage(token, id, page)
+            val window = campus.scoped(course) { token, _ ->
+                val id = if (next) requireNotNull(prior).id
+                    else campus.api.resolveForum(token, course, requireNotNull(e.moduleId))
+                forumWindow(prior, id, next, anchor) { page -> campus.api.forumPage(token, id, page) }
             }
-            val merged = (topics + batch.topics).distinctBy { it.moment.id }
-            check(!batch.more || merged.size > topics.size)
-            forumId = batch.forumId
-            topics = merged
-            more = batch.more
-        } catch (ex: Exception) {
-            error = ex.forumError()
-        }
-        loading = false
-    }
-    // Keep this effect in composition during a conversation: Back must not reset the list.
-    LaunchedEffect(query) {
-        if (list.firstVisibleItemIndex != 0 || list.firstVisibleItemScrollOffset != 0) list.scrollToItem(0)
+            snapshot = LastRead(window)
+            reading.result = snapshot
+        } catch (ex: Exception) { failed(ex) }
+        finally { setLoading(false) }
     }
     if (selected != null) {
-        key(selected.moment.id) { Conversation(campus, e, requireNotNull(forumId), selected.moment.id, visibleTitle) }
+        key(selected.moment.id) {
+            Conversation(campus, e, requireNotNull(snapshot).data.id, selected.moment.id, visibleTitle, ::failed)
+        }
         return
     }
+    val topics = snapshot?.data?.topics.orEmpty()
     val matches = remember(query, topics) { topics.matchingTopics(query) }
-    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-        label = { Text("Buscar tópicos carregados") }, singleLine = true, shape = RoundedCornerShape(22.dp),
-        leadingIcon = { Icon(Icons.Rounded.Search, null) }, trailingIcon = {
-            if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Rounded.Close, "Limpar busca") }
-        })
+    val scope = rememberCoroutineScope()
+    fun search(value: String) {
+        query = value
+        reading.query = value
+        scope.launch { list.scrollToItem(0) }
+    }
+    CompositionLocalProvider(androidx.compose.runtime.saveable.LocalSaveableStateRegistry provides null) {
+        OutlinedTextField(query, ::search, Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            label = { Text("Buscar tópicos carregados") }, singleLine = true, shape = RoundedCornerShape(22.dp),
+            leadingIcon = { Icon(Icons.Rounded.Search, null) }, trailingIcon = {
+                if (query.isNotEmpty()) IconButton({ search("") }) { Icon(Icons.Rounded.Close, "Limpar busca") }
+            })
+    }
+    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (error != null && snapshot != null) Text("${error.orEmpty()} Última leitura: ${snapshot?.stamp}.",
+        Modifier.padding(horizontal = 20.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        style = type.bodySmall, color = c.error)
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp, 14.dp, 20.dp, 32.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (matches.isEmpty() && !loading && error == null) item {
@@ -122,7 +150,7 @@ private fun ForumContents(campus: Campus, e: Entry, selected: ForumTopic?, visib
         }
         items(matches, key = { it.moment.id }) { topic ->
             val moment = topic.moment
-            Card(onClick = { select(topic) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
+            Card(onClick = { select(topic) }, enabled = !loading, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = c.surfaceContainer)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (topic.pinned) Text("Fixado", style = type.labelMedium, color = c.primary)
@@ -139,9 +167,9 @@ private fun ForumContents(campus: Campus, e: Entry, selected: ForumTopic?, visib
         }
         item {
             when {
-                loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                error != null -> ForumRetry(error.orEmpty()) { attempt++ }
-                more -> FilledTonalButton({ page++ }, Modifier.fillMaxWidth()) {
+                loading -> Unit
+                error != null -> ForumRetry(if (snapshot == null) error.orEmpty() else "") { setLoading(true); attempt++ }
+                snapshot?.data?.more == true -> FilledTonalButton({ setLoading(true); append = true; attempt++ }, Modifier.fillMaxWidth()) {
                     Text(if (query.isBlank()) "Carregar mais tópicos" else "Buscar na próxima página")
                 }
             }
@@ -152,13 +180,13 @@ private fun ForumContents(campus: Campus, e: Entry, selected: ForumTopic?, visib
 @Composable
 private fun ForumRetry(message: String, retry: () -> Unit) {
     Column(Modifier.padding(16.dp)) {
-        Text(message, color = c.error)
+        if (message.isNotBlank()) Text(message, color = c.error)
         TextButton(retry) { Text("Tentar novamente") }
     }
 }
 
 @Composable
-private fun Conversation(campus: Campus, e: Entry, forumId: Long, discussion: Long, visibleTitle: String?) {
+private fun Conversation(campus: Campus, e: Entry, forumId: Long, discussion: Long, visibleTitle: String?, denied: (Exception) -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     var posts by remember(attempt) { mutableStateOf<List<ForumPost>?>(null) }
     var error by remember(attempt) { mutableStateOf<String?>(null) }
@@ -167,7 +195,7 @@ private fun Conversation(campus: Campus, e: Entry, forumId: Long, discussion: Lo
             val course = requireNotNull(e.courseId)
             posts = campus.scoped(course) { token, _ -> campus.api.forumPosts(token, course, forumId, discussion) }
         } catch (ex: Exception) {
-            error = ex.forumError()
+            if (ex.deniesAccess()) denied(ex) else error = ex.forumError()
         }
     }
     val rows = posts

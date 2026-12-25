@@ -20,7 +20,6 @@ import com.tchello.edisciplinas.Campus
 import com.tchello.edisciplinas.Entry
 import com.tchello.edisciplinas.uspZone
 import com.tchello.edisciplinas.moodle.*
-import kotlinx.coroutines.*
 import java.io.ByteArrayOutputStream
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -60,67 +59,32 @@ internal fun submissionStamp(seconds: Long) = if (seconds in 1L..253402300799L)
         return
     }
     key(campus, e.id, course, module, assignment) {
-        val scope = rememberCoroutineScope()
-        val resolver = LocalContext.current.contentResolver
-        var view by remember { mutableStateOf<SubmissionView?>(null) }
-        var busy by remember { mutableStateOf(true) }
-        var notice by remember { mutableStateOf("") }
-        var checkAgain by remember { mutableStateOf(false) }
-        var text by remember { mutableStateOf("") }
-        var file by remember { mutableStateOf<SubmissionUpload?>(null) }
-        var review by remember { mutableStateOf<SubmissionInput?>(null) }
-        var selecting by remember { mutableStateOf(false) }
-        var sending by remember { mutableStateOf(false) }
+        val session = remember(campus, course, module, assignment) {
+            campus.submissionSession(course, module, assignment)
+        } ?: return@key
+        LaunchedEffect(session) { session.open() }
+        val state = session.state
+        val resolver = LocalContext.current.applicationContext.contentResolver
         var discard by remember { mutableStateOf(false) }
-        androidx.activity.compose.BackHandler((sending || text.isNotEmpty() || file!=null) &&
-            campus.reading==null && campus.reportCourse==null && campus.portal==null && review==null) {
-            if(!sending)discard=true
+        androidx.activity.compose.BackHandler((!state.idle || state.dirty) &&
+            campus.reading == null && campus.reportCourse == null && campus.portal == null && state.review == null) {
+            if (state.idle) discard = true
         }
-        if(discard) CampusAlert(onDismissRequest={discard=false},title={Text("Descartar alterações?")},
-            text={Text("O que você ainda não salvou nesta tarefa será perdido.")},
-            dismissButton={TextButton({discard=false}){Text("Continuar editando")}},
-            confirmButton={TextButton({discard=false;close()}){Text("Descartar")}})
-        suspend fun refresh() {
-            try {
-                val fresh = campus.scoped(course) { token, user ->
-                    campus.api.submission(token, SubmissionTarget(course, module, assignment, user))
-                }
-                if (view?.target != fresh.target || fresh.action == SubmissionAction.FINAL || fresh.action == null) {
-                    text = ""; file = null
-                }
-                view = fresh
-                notice = ""
-                checkAgain = false
-            } catch (x: CancellationException) { throw x }
-            catch (_: Exception) {
-                checkAgain = true
-                notice = "Não foi possível atualizar. Confira a situação antes de enviar."
-            } finally { busy = false }
-        }
-        LaunchedEffect(Unit) { refresh() }
+        if (discard) CampusAlert(onDismissRequest = { discard = false }, title = { Text("Descartar alterações?") },
+            text = { Text("O que você ainda não salvou nesta tarefa será perdido.") },
+            dismissButton = { TextButton({ discard = false }) { Text("Continuar editando") } },
+            confirmButton = { TextButton({ discard = false; session.discard(); close() }) { Text("Descartar e sair") } })
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            val current = view
-            val limit = current?.rules?.bytes
-            if (selecting && uri != null && current != null && limit != null) {
-                busy = true
-                scope.launch {
-                    try {
-                        val picked = runInterruptible(Dispatchers.IO) { resolver.snapshot(uri, limit) }
-                        val problem = SubmissionInput(file = picked).problem(current)
-                        if (problem == null) file = picked
-                        notice = problem.orEmpty()
-                    } catch (x: CancellationException) { throw x }
-                    catch (_: Exception) { notice = "Não foi possível ler o arquivo. Confira o tamanho e a permissão." }
-                    finally { busy = false }
-                }
-            }
-            selecting = false
+            if (uri == null) session.picked(null) else session.picked { limit -> resolver.snapshot(uri, limit) }
         }
-        val idle = !busy && !selecting
+        val idle = state.idle
+        val busy = state.busy
+        val notice = state.notice
+        val view = state.view
+        val text = state.text
+        val file = state.file
         Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SubmissionHeader(view?.current, view != null, idle) {
-                if (!busy && !selecting) { busy = true; scope.launch { refresh() } }
-            }
+            SubmissionHeader(view?.current, view != null, idle, session::refresh)
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (notice.isNotBlank()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = if (busy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
@@ -132,6 +96,14 @@ internal fun submissionStamp(seconds: Long) = if (seconds in 1L..253402300799L)
             current.blocked?.takeUnless { it == record?.state?.label }?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (state.recoverable) {
+                Text("Rascunho local · só neste aparelho enquanto o app estiver aberto.", style = MaterialTheme.typography.titleMedium)
+                if (text.isNotEmpty()) androidx.compose.foundation.text.selection.SelectionContainer { Text(text) }
+                file?.let { Text("${it.name} · ${submissionSize(it.bytes.size.toLong())}") }
+                Text("Confira a situação antes de descartar. O original do arquivo não foi alterado.")
+                TextButton({ discard = true }, enabled = idle) { Text("Descartar alterações locais") }
+                return@Column
+            }
             val action = current.action ?: return@Column
             val rules = current.rules ?: return@Column
             if (action == SubmissionAction.FINAL) {
@@ -140,22 +112,23 @@ internal fun submissionStamp(seconds: Long) = if (seconds in 1L..253402300799L)
                 Text(if (rules.drafts) "Depois de salvar, finalize a entrega." else "Entrega direta, sem rascunho.")
                 if (text.isNotBlank() || file != null) Text("Alterações ainda não salvas.", style = MaterialTheme.typography.bodySmall)
                 if (rules.online) {
-                    OutlinedTextField(value = text, onValueChange = { text = it }, enabled = idle,
-                        label = { Text("Texto da entrega") }, minLines = 3, maxLines = 10, modifier = Modifier.fillMaxWidth())
+                    CompositionLocalProvider(androidx.compose.runtime.saveable.LocalSaveableStateRegistry provides null) {
+                        OutlinedTextField(value = text, onValueChange = session::edit, enabled = idle,
+                            label = { Text("Texto da entrega") }, minLines = 3, maxLines = 10, modifier = Modifier.fillMaxWidth())
+                    }
                     rules.words?.let { Text("Limite: $it palavras", style = MaterialTheme.typography.bodySmall) }
                 }
                 rules.bytes?.let { bytes ->
                     Text("Um arquivo de até ${submissionSize(bytes.toLong())}" + if (rules.types.isEmpty()) "" else " · ${rules.types.joinToString()}")
                     if (file == null) OutlinedButton(onClick = {
-                        if (!busy && !selecting) {
-                            selecting = true
+                        if (session.select()) {
                             try { picker.launch(arrayOf("*/*")) }
-                            catch (_: Exception) { selecting = false; notice = "Seletor de arquivos indisponível." }
+                            catch (_: Exception) { session.selectionFailed() }
                         }
                     }, enabled = idle) { Text("Escolher arquivo") }
                     file?.let {
                         Text("${it.name} · ${submissionSize(it.bytes.size.toLong())}")
-                        TextButton(onClick = { file = null }, enabled = idle) { Text("Remover arquivo local") }
+                        TextButton(onClick = session::removeFile, enabled = idle) { Text("Remover arquivo local") }
                     }
                 }
             }
@@ -166,9 +139,9 @@ internal fun submissionStamp(seconds: Long) = if (seconds in 1L..253402300799L)
                 Text(problem, style = MaterialTheme.typography.bodyMedium,
                     color = if (emptyInput) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
             }
-            Button(onClick = { review = input }, modifier = Modifier.fillMaxWidth(), elevation = null, enabled = idle && !checkAgain && problem == null) { Text(action.label) }
-            review?.let { pending ->
-                CampusAlert(onDismissRequest = { review = null }, title = { Text("${action.label}?") }, text = {
+            Button(onClick = session::review, modifier = Modifier.fillMaxWidth(), elevation = null, enabled = idle && !state.checkAgain && problem == null) { Text(action.label) }
+            state.review?.let { pending ->
+                CampusAlert(onDismissRequest = session::cancelReview, title = { Text("${action.label}?") }, text = {
                     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(e.course, style = MaterialTheme.typography.bodyMedium)
                         Text(rules.title.ifBlank { e.title }, style = MaterialTheme.typography.titleMedium)
@@ -183,30 +156,8 @@ internal fun submissionStamp(seconds: Long) = if (seconds in 1L..253402300799L)
                         Text(if (action == SubmissionAction.DRAFT) "Salvar no Moodle sem enviar para avaliação. O rascunho não pode ser substituído aqui."
                             else "Enviar para avaliação. Talvez não seja possível alterar depois.")
                     }
-                }, dismissButton = { TextButton({ review = null }) { Text("Cancelar") } }, confirmButton = {
-                    Button(onClick = {
-                        if (!busy && review === pending && !checkAgain) {
-                            review = null; busy = true; sending=true; notice = "Conferindo envio…"
-                            scope.launch {
-                                try {
-                                    val result = campus.scoped(course) { token, user ->
-                                        campus.api.commitSubmission(token, SubmissionTarget(course, module, assignment, user), current, pending)
-                                    }
-                                    view = result.view
-                                    checkAgain = !result.verified
-                                    if (result.verified) {
-                                        text = ""; file = null
-                                        notice = ""
-                                    }
-                                } catch (x: CancellationException) { throw x }
-                                catch (_: Exception) { checkAgain = true }
-                                finally {
-                                    if (checkAgain) notice = "Sem confirmação. Atualize a situação antes de reenviar."
-                                    busy = false; sending=false
-                                }
-                            }
-                        }
-                    }) { Text(action.label) }
+                }, dismissButton = { TextButton(session::cancelReview) { Text("Cancelar") } }, confirmButton = {
+                    Button(onClick = { session.send(pending) }) { Text(action.label) }
                 })
             }
         }

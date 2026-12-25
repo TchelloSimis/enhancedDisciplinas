@@ -38,7 +38,7 @@ import java.time.format.DateTimeFormatter
     Surface(Modifier.fillMaxSize().then(if(campus.portal==null) Modifier else Modifier.clearAndSetSemantics { })) {
         if(course!=null) key(course) {
             val load:suspend ()->GradeReport=remember(course) { {campus.grades(course)} }
-            GradesView(campus.names.getValue(course),load,campus::closeSheet)
+            GradesView(campus, campus.names.getValue(course),load,campus::closeSheet)
         } else if(entry!=null) key(entry.id) {
             val load:suspend (OutputStream)->Unit=remember(entry) { {sink-> campus.content(entry,sink)} }
             val save=saveAction(campus,entry)

@@ -6,7 +6,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,6 +23,8 @@ import kotlinx.coroutines.CancellationException
 
 @Composable internal fun Welcome(m:StudyModel) {
     val campus=m.campus
+    var forget by remember { mutableStateOf(false) }
+    if (forget) ExitConfirmation(m) { forget = false }
     Box(Modifier.fillMaxSize(), contentAlignment=Alignment.Center) {
         Column(Modifier.widthIn(max=460.dp).verticalScroll(rememberScrollState()).padding(28.dp),
             horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -35,8 +36,8 @@ import kotlinx.coroutines.CancellationException
             Spacer(Modifier.height(18.dp))
             campus.error?.let { Text(it,color=c.error,style=type.bodyMedium) }
             if(campus.active) {
-                Button(campus::refresh) { Text("Tentar novamente") }
-                TextButton(campus::logout) { Text("Esquecer sessão") }
+                Button(campus::refresh, enabled = campus.canRefresh) { Text("Tentar novamente") }
+                TextButton({ forget = true }) { Text("Esquecer sessão") }
             } else {
                 Button(campus::signIn,Modifier.fillMaxWidth().heightIn(min=56.dp)) { Text("Entrar com a USP",style=type.titleMedium) }
                 TextButton({m.local(true)}) { Text(if(m.imported!=null) "Abrir agenda local" else "Explorar sem entrar") }
@@ -46,42 +47,19 @@ import kotlinx.coroutines.CancellationException
     }
 }
 
-@Composable internal fun Account(m:StudyModel) {
-    val campus = m.campus
-    var menu by remember(campus.connected) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (campus.connected) "Conta USP" else "Modo local", Modifier.weight(1f), style = type.titleMedium)
-            Box {
-                IconButton({ menu = true }) {
-                    Icon(Icons.Rounded.MoreVert, "Opções da conta")
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (campus.connected) DropdownMenuItem(
-                        text = { Text("Abrir portal") },
-                        onClick = { menu = false; campus.web() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (campus.connected) "Sair neste aparelho" else "Limpar sessão local", color = c.error) },
-                        onClick = { menu = false; m.local(false); campus.logout() }
-                    )
-                }
+@Composable internal fun ExitConfirmation(m: StudyModel, dismiss: () -> Unit) {
+    CampusAlert(onDismissRequest = dismiss, title = { Text("Esquecer a sessão neste aparelho?") },
+        text = { Text("O app remove o acesso salvo, os cookies, os dados da conta, os salvos e os avisos. " +
+            "A agenda local e os arquivos exportados ficam onde estão. A sessão na USP não é revogada.",
+            Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = { TextButton({
+            if (!m.campus.closing && !m.campus.saving && !m.campus.writingRule) {
+                dismiss(); m.local(false); m.campus.logout()
             }
-        }
-        Spacer(Modifier.height(12.dp))
-        if (campus.connected) {
-            Coverage(campus)
-            FilledTonalButton(campus::refresh, Modifier.fillMaxWidth(),
-                enabled = !campus.syncing && campus.opening == null) {
-                Text(if (campus.syncing) "Atualizando disciplinas…" else "Atualizar disciplinas")
-            }
-        } else {
-            Button({ m.local(false); campus.signIn() }, Modifier.fillMaxWidth(), enabled = !m.busy) {
-                Text("Entrar com a USP")
-            }
-        }
-    }
+        }, enabled = !m.campus.closing && !m.campus.saving && !m.campus.writingRule) { Text("Esquecer sessão", color = c.error) } },
+        dismissButton = { TextButton(dismiss) { Text("Cancelar") } })
 }
+
 @Composable internal fun Coverage(campus:Campus) {
     if(!campus.syncing && !campus.localCopy && campus.failed.isEmpty() && campus.error==null)return
     Column(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -105,11 +83,24 @@ internal fun kindName(kind:String)=when(kind){
         TextButton({campus.showGrades(id)}) {Text("Notas da disciplina")}
     } else if(e.preview!=null) {
         val save=saveAction(campus,e)
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Button({campus.read(e)},Modifier.weight(1f).heightIn(min=56.dp)) {Text(if(e.pdf!=null) "Ler PDF" else if(e.isPhoto()) "Ver imagem" else "Abrir arquivo")}
-            if(e.pdf!=null) FilledTonalButton(save,Modifier.heightIn(min=56.dp),enabled=!campus.saving) { Text(if(campus.saving) "Salvando…" else "Salvar PDF") }
-            else FilledTonalIconButton(save,enabled=!campus.saving,modifier=Modifier.size(52.dp)) {
-                Icon(androidx.compose.material.icons.Icons.Rounded.Download,if(e.isPhoto()) "Salvar imagem" else "Salvar arquivo")
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val stack = e.pdf != null && maxWidth.value < 288 * androidx.compose.ui.platform.LocalDensity.current.fontScale
+            val read: @Composable (Modifier) -> Unit = { modifier ->
+                Button({ campus.read(e) }, modifier.heightIn(min = 56.dp)) {
+                    Text(if (e.pdf != null) "Ler PDF" else if (e.isPhoto()) "Ver imagem" else "Abrir arquivo")
+                }
+            }
+            val export: @Composable (Modifier) -> Unit = { modifier ->
+                if (e.pdf != null) FilledTonalButton(save, modifier.heightIn(min = 56.dp), enabled = !campus.saving) {
+                    Text(if (campus.saving) "Salvando…" else "Salvar PDF")
+                } else FilledTonalIconButton(save, enabled = !campus.saving, modifier = Modifier.size(52.dp)) {
+                    Icon(Icons.Rounded.Download, if (e.isPhoto()) "Salvar imagem" else "Salvar arquivo")
+                }
+            }
+            if (stack) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                read(Modifier.fillMaxWidth()); export(Modifier.fillMaxWidth())
+            } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                read(Modifier.weight(1f)); export(Modifier)
             }
         }
     } else if(e.kind=="page" && e.moduleId!=null) {

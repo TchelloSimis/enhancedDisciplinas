@@ -58,6 +58,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import suite.updates.UpdateDot
 
 private enum class DockPage(val title: String, val icon: ImageVector) {
@@ -113,7 +114,11 @@ internal class StudyPager(val pager: PagerState, private val scope: CoroutineSco
         destination = page
         travel = scope.launch {
             if (reduced) pager.scrollToPage(page)
-            else pager.animateScrollToPage(page, animationSpec = pageSpring)
+            else {
+                pager.animateScrollToPage(page, animationSpec = pageSpring)
+                ensureActive()
+                if (pager.currentPage == page && pager.currentPageOffsetFraction != 0f) pager.scrollToPage(page)
+            }
         }
     }
 
@@ -127,7 +132,8 @@ internal class StudyPager(val pager: PagerState, private val scope: CoroutineSco
         if (atRest()) observe(pager.settledPage, true)
     }
 
-    fun atRest() = !pager.isScrollInProgress && abs(pager.currentPageOffsetFraction) < .001f
+    // A residual fraction of one pixel is not a second drag. Foundation owns settledPage.
+    fun atRest() = !pager.isScrollInProgress
 
     suspend fun jump(page: Int) {
         travel?.cancel()

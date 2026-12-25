@@ -30,13 +30,16 @@ internal object Changes {
     private const val CHANNEL="courses08"
     private val serial=Mutex()
     private val fence=Any()
+    private val ruleEpochs = mutableMapOf<Long, Any>()
     @Volatile private var epoch=0L
     val stamp get()=epoch
     fun stop(context:Context) = synchronized(fence) {
-        epoch++
-        diagnostics(context).edit().clear().apply()
-        context.getSystemService(JobScheduler::class.java).cancel(ID)
-        context.getSystemService(NotificationManager::class.java).cancelAll()
+        epoch++; ruleEpochs.clear()
+        cleanAccountData(
+            { diagnostics(context).edit().clear().apply() },
+            { context.getSystemService(JobScheduler::class.java).cancel(ID) },
+            { context.getSystemService(NotificationManager::class.java).cancelAll() }
+        )
     }
     fun schedule(context:Context,rules:Map<Long,WatchRule>):Boolean {
         val scheduler=context.getSystemService(JobScheduler::class.java)
@@ -45,6 +48,10 @@ internal object Changes {
         return runCatching {scheduler.schedule(JobInfo.Builder(ID,ComponentName(context,CourseJob::class.java))
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true)
             .setPeriodic(PERIOD,5L*60*1000).build())==JobScheduler.RESULT_SUCCESS}.getOrDefault(false)
+    }
+    fun ruleChanged(context: Context, id: Long) = synchronized(fence) {
+        ruleEpochs[id] = Any() // Invalidate this offering only, even across a quick hide/show.
+        cancelCourse(context, id)
     }
     fun cancelCourse(context:Context,id:Long) {context.getSystemService(NotificationManager::class.java).cancel("updates:$id",ID)}
     fun enabled(context:Context):Boolean {
@@ -87,6 +94,8 @@ internal object Changes {
     suspend fun scan(context:Context,api:MoodleClient,token:String,owner:Long,db:WatchStore,
                      id:Long,entries:List<Entry>?,background:Boolean,stamp:Long):Boolean=serial.withLock {
         if(stamp!=epoch)return@withLock false
+        val revision = synchronized(fence) { ruleEpochs[id] }
+        fun current() = synchronized(fence) { stamp == epoch && ruleEpochs[id] === revision }
         val rule=db.rules()[id]?:return@withLock true
         if(rule.hidden)return@withLock true
         val kinds=if(background)rule.notify else rule.follow
@@ -98,7 +107,7 @@ internal object Changes {
 
         for(kind in kinds) {
             currentCoroutineContext().ensureActive()
-            if(stamp!=epoch)return@withLock false
+            if (!current()) return@withLock false
             val signals=try { runInterruptible {
                 when(kind) {
                     WatchKind.GRADE->gradeSignals(api.grades(token,id,owner))
@@ -107,7 +116,7 @@ internal object Changes {
                 }
             }} catch(e:CancellationException){throw e} catch(_:Exception){valid=false;continue}
             currentCoroutineContext().ensureActive()
-            if(stamp!=epoch)return@withLock false
+            if (!current()) return@withLock false
             db.observe(id,kind,signals,rule)
         }
         // Pending alerts are persisted in the same atomic write as the observed revision.
@@ -116,7 +125,7 @@ internal object Changes {
             val pending=db.pending(id)
             if(pending.isNotEmpty() && db.rules()[id]==rule && SessionStore(context).read()==token) {
                 val accepted=synchronized(fence) {
-                    stamp==epoch && runCatching { post(context,id,pending) }.getOrDefault(false)
+                    current() && runCatching { post(context,id,pending) }.getOrDefault(false)
                 }
                 if(accepted) {
                     db.acknowledge(pending.mapTo(hashSetOf()){it.id})

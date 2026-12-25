@@ -27,7 +27,6 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        Updates.start(this)
         val study=model // overlap Keystore and index reads with first composition
         if(state==null)receiveIntent(intent)
         enableEdgeToEdge()
@@ -41,6 +40,9 @@ class MainActivity : ComponentActivity() {
 }
 
 class StudyModel(app: Application) : AndroidViewModel(app) {
+    init { Updates.start(app) }
+    var settingsVisible = false
+    internal var settingsSheet by mutableStateOf<com.tchello.edisciplinas.ui.Setting?>(null)
     private val prefs = app.getSharedPreferences("study", 0)
     private val calendar = LocalAgenda(app)
     var start by mutableStateOf(Start.from(prefs.getString("start", null))); private set
@@ -52,7 +54,7 @@ class StudyModel(app: Application) : AndroidViewModel(app) {
     var showMaterials by mutableStateOf(prefs.getBoolean("materials",true)); private set
     fun showMaterials(value: Boolean) { showMaterials = value; prefs.edit().putBoolean("materials",value).apply() }
     internal val campus=Campus(app,viewModelScope,{
-        detail=null;course=null;query="";filter=Shelf.ALL
+        detail=null;course=null;query="";filter=Shelf.ALL;settingsSheet=null
     },{ message=it })
     val stars: Set<String> get() = if(campus.active) campus.favorites else localStars
     private var localStars by mutableStateOf(prefs.getStringSet("stars",emptySet()).orEmpty().toSet()); private set
@@ -63,20 +65,31 @@ class StudyModel(app: Application) : AndroidViewModel(app) {
     }
     var now by mutableStateOf(Instant.now()); private set
     var imported by mutableStateOf<StudyCatalog?>(null); private set
-    var busy by mutableStateOf(true); private set
+    var busy by mutableStateOf(false); private set
     var failedLoad by mutableStateOf(false); private set
     var message by mutableStateOf<String?>(null)
     var status by mutableStateOf<String?>(null); private set
     var checking by mutableStateOf(false); private set
-    var detail by mutableStateOf<Entry?>(null)
+    private var currentDetail by mutableStateOf<Entry?>(null)
+    var detail: Entry?
+        get() = currentDetail
+        set(value) {
+            if (currentDetail?.id != value?.id) campus.releaseDetail(currentDetail)
+            currentDetail = value
+        }
     var courseAnchor by mutableStateOf<String?>(null)
     private var currentCourse by mutableStateOf<String?>(null)
+    private var currentCourseId by mutableStateOf<Long?>(null)
     var course:String?
-        get() = currentCourse
+        get() = if (campus.active) campus.names[currentCourseId] else currentCourse
         set(value) {
-            currentCourse=value
+            currentCourseId = if (campus.active && value != null) campus.names.entries.firstOrNull { it.value == value }?.key else null
+            currentCourse = value.takeUnless { campus.active }
             courseAnchor=null
         }
+    fun reconcileCourse() {
+        if (campus.active && currentCourseId != null && currentCourseId !in campus.names) course = null
+    }
     fun openInCourse(entry:Entry) {
         val id=entry.courseId ?: return
         val row=campus.catalog.entries.firstOrNull { it.courseId==id && it.id==entry.id } ?: return
@@ -89,13 +102,20 @@ class StudyModel(app: Application) : AndroidViewModel(app) {
     fun local(value:Boolean) { localMode=value; prefs.edit().putBoolean("localMode",value).apply() }
     var query by mutableStateOf("")
     var filter by mutableStateOf(Shelf.ALL)
-    init { campus.restore(); load() }
     fun tick() { val time=Instant.now();if(time.epochSecond/30!=now.epochSecond/30)now=time }
-    fun load() = update("Não foi possível ler a agenda salva.") { calendar.load() }
-    fun importFile(uri: Uri) = update("Não foi possível importar. Use um .ics de até 2 MB, sem recorrências.") { calendar.replace(uri) }
-    fun remove() = update("Não foi possível apagar a agenda.") { calendar.clear(); null }
-    private fun update(error: String, operation: () -> List<Entry>?) {
-        busy = true
+    var agendaStatus by mutableStateOf<String?>(null); private set
+    var agendaError by mutableStateOf(false); private set
+    init { campus.restore(); load() }
+    fun pickerFailure() {
+        agendaError = true
+        agendaStatus = "Seletor indisponível. Ative um app de arquivos e tente novamente."
+    }
+    fun load() = update("Abrindo agenda…", "Não foi possível ler a agenda salva. Importe o .ics de novo.", null) { calendar.load() }
+    fun importFile(uri: Uri) = update("Importando agenda…", "Não foi possível importar. Use um .ics de até 2 MB, sem recorrências.", "Agenda importada.") { calendar.replace(uri) }
+    fun remove() = update("Apagando agenda…", "Não foi possível apagar a agenda.", "Agenda apagada. Exemplos restaurados.") { calendar.clear(); null }
+    private fun update(progress: String, error: String, success: String?, operation: () -> List<Entry>?) {
+        if (busy) return
+        busy = true; agendaError = false; agendaStatus = progress
         viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { operation()?.let(::StudyCatalog) }
@@ -104,12 +124,12 @@ class StudyModel(app: Application) : AndroidViewModel(app) {
                     if (keep != localStars) { localStars = keep; prefs.edit().putStringSet("stars", keep).apply() }
                 }
                 imported = result
-                failedLoad = false
+                failedLoad = false; agendaStatus = success
                 if(!campus.active) { detail = null; course = null; query = ""; filter = Shelf.ALL }
             } catch (cancel: CancellationException) { throw cancel }
               catch (_: Exception) {
                 if (imported == null && calendarExists()) failedLoad = true
-                message = error
+                agendaError = true; agendaStatus = error
             } finally { busy = false }
         }
     }

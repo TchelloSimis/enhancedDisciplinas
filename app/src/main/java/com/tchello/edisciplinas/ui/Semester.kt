@@ -40,19 +40,20 @@ import androidx.compose.ui.text.style.TextOverflow
     Column(Modifier.fillMaxWidth()) {
         Header(title)
         if(current!=null) Row(Modifier.fillMaxWidth().padding(top=10.dp),verticalAlignment=Alignment.CenterVertically) {
-            FilledTonalButton({open=true},enabled=!campus.refreshing && !campus.saving) {
+            if (campus.terms.size < 2) Text(current.label, style = type.titleMedium, fontWeight = SemiBold)
+            else FilledTonalButton({open=true},enabled=campus.locks.visibility) {
                 Text(current.label,style=type.titleMedium,fontWeight=SemiBold)
                 Icon(Icons.Rounded.KeyboardArrowDown,"Escolher semestre")
             }
             Spacer(Modifier.weight(1f))
-            IconButton(campus::refresh,enabled=!campus.syncing && campus.opening==null && !campus.saving) {
+            IconButton(campus::refresh,enabled=campus.canRefresh) {
                 if(campus.syncing && campus.loaded.isNotEmpty()) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp)
                 else Icon(Icons.Rounded.Refresh,"Atualizar disciplinas")
             }
         }
         Coverage(campus)
     }
-    if(open) ModalBottomSheet(onDismissRequest={open=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
+    if(open && campus.terms.size > 1) ModalBottomSheet(onDismissRequest={open=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         DialogBars()
         Text("Semestre",Modifier.padding(start=24.dp,bottom=12.dp).semantics { heading() },style=type.headlineSmall,fontWeight=SemiBold)
         LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false).selectableGroup(),contentPadding=PaddingValues(start=16.dp,end=16.dp,bottom=18.dp)) {
@@ -151,9 +152,14 @@ import androidx.compose.ui.text.style.TextOverflow
         }
     }
     val compact=subject.format=="tiles" || sections.size>6 || entries.size>22
-    // Save only the section keys whose state differs from the default. Rotation while
-    // reading a file should return to the same open block, with no course text in the Bundle.
-    var toggled by rememberSaveable(subject.id) { mutableStateOf(arrayListOf<String>()) }
+    // Store explicit decisions, not inversions of a default that changes at the compact threshold.
+    var opened by rememberSaveable(subject.id) { mutableStateOf(arrayListOf<String>()) }
+    var closed by rememberSaveable(subject.id) { mutableStateOf(arrayListOf<String>()) }
+    fun expanded(id: String) = id in opened || id !in closed && (!compact || sections.size == 1)
+    fun expand(id: String, show: Boolean) {
+        opened = ArrayList(if (show) opened + id else opened - id)
+        closed = ArrayList(if (show) closed - id else closed + id)
+    }
     val listState=rememberLazyListState()
     androidx.activity.compose.BackHandler(tasksOnly && m.detail==null && campus.reading==null && campus.reportCourse==null && campus.portal==null) {
         tasksOnly=false
@@ -163,20 +169,19 @@ import androidx.compose.ui.text.style.TextOverflow
         if(anchor==null)return@LaunchedEffect
         val group=sections.indexOfFirst { rows -> rows.any {it.id==anchor} }
         if(group<0)return@LaunchedEffect
-        val defaultOpen=!compact || sections.size==1
         val key=sections[group].first().sectionKey
-        if(defaultOpen==(key in toggled)) toggled=ArrayList(toggled).apply {if(!remove(key)) add(key)}
+        expand(key, true)
         tasksOnly=false
         // Header, then each preceding section header, its visible rows and spacer.
         val before=sections.take(group).sumOf { rows ->
-            1 + if(defaultOpen xor (rows.first().sectionKey in toggled)) rows.size+1 else 0
+            1 + if(expanded(rows.first().sectionKey)) rows.size+1 else 0
         }
         val offset=sections[group].indexOfFirst {it.id==anchor}
         withFrameNanos { }
         listState.scrollToItem(1+before+if(offset<2) 0 else offset+1)
         if(m.courseAnchor==anchor)m.courseAnchor=null
     }
-    LaunchedEffect(subject.id,entries,toggled,tasksOnly) {
+    LaunchedEffect(subject.id,entries,opened,closed,tasksOnly) {
         if(!tasksOnly) {
             val candidates=entries.filter {it.pdf!=null}.associateBy {it.id}
             if(candidates.isNotEmpty()) snapshotFlow {
@@ -188,7 +193,7 @@ import androidx.compose.ui.text.style.TextOverflow
         item {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 IconButton({if(tasksOnly)tasksOnly=false else m.course=null}) {Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Voltar")}
-                Text(listOfNotNull(subject.badge().takeIf { it.isNotBlank() },campus.selected?.label).joinToString(" · "),Modifier.weight(1f),style=type.titleMedium,color=c.primary)
+                Text(listOfNotNull(campus.courseOptions[subject.id],campus.selected?.label).joinToString(" · "),Modifier.weight(1f),style=type.titleMedium,color=c.primary)
                 FollowButton(campus,subject)
             }
             Text(subject.displayTitle(),Modifier.padding(start=6.dp,top=10.dp,bottom=22.dp).semantics { heading() },style=type.headlineLarge,fontWeight=SemiBold)
@@ -210,13 +215,13 @@ import androidx.compose.ui.text.style.TextOverflow
             items(tasks,key={it.id}) { entry -> StudyRow(entry,m,entry.date?.let {entry.whenLabel()} ?: entry.section,true) }
         } else sections.forEachIndexed { index,rows ->
             val first=rows.first();val key=first.sectionKey
-            val show=(!compact || sections.size==1) xor (key in toggled)
+            val show=expanded(key)
             val title=labels[index]
             item(key="section:$key") {
                 val corner by animateDpAsState(if(show) 16.dp else 28.dp,spring(.6f,800f),label="Seção")
                 val rotation by animateFloatAsState(if(show)180f else 0f,spring(.8f,380f),label="Indicador")
                 val color by animateColorAsState(if(show)c.secondaryContainer else c.surfaceContainer,spring(1f,1600f),label="Fundo")
-                Surface(onClick={toggled=ArrayList(toggled).apply { if(!remove(key)) add(key) }},shape=RoundedCornerShape(corner),
+                Surface(onClick={expand(key, !show)},shape=RoundedCornerShape(corner),
                     color=color,contentColor=if(show)c.onSecondaryContainer else c.onSurface,modifier=Modifier.fillMaxWidth().padding(bottom=5.dp)) {
                     Row(Modifier.padding(horizontal=16.dp,vertical=17.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
                         Text(title,Modifier.weight(1f).semantics { heading();stateDescription=if(show) "Expandida" else "Recolhida" },style=type.titleMedium,fontWeight=SemiBold)

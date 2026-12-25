@@ -30,26 +30,17 @@ internal object Updates {
         publish()
         if (on) check(c,true)
     }
-    data class Info(val auto: Boolean, val title: String, val status: String, val url: String?, val busy: Boolean)
+    data class Info(val auto: Boolean, val installed: String, val display: ReleaseDisplay) {
+        val url get() = display.url
+    }
     fun info(c: Context): Info {
         val p = prefs(c)
         val installed = runCatching { c.packageManager.getPackageInfo(c.packageName,0).versionName }.getOrNull().orEmpty()
         val tag = p.getString("tag",null).orEmpty()
-        val url = if (Release.newer(tag,installed)) Release.link(tag) else null
-        val title = label("Atualizações", "Updates") + " · " + installed
-        val auto = p.getBoolean("auto",true)
-        val state = when {
-            busy -> label("Consultando…", "Checking…")
-            p.getLong("until",0) - now() in 1..86400 -> label("Limite de consultas. Tente mais tarde.","Rate limited. Try later.")
-            else -> when (p.getString("state",null)) {
-                "FOUND" -> if (url != null) label("$tag disponível", "$tag available") else label("Versão instalada em dia", "Up to date")
-                "EMPTY" -> label("Sem versão estável publicada", "No stable release yet")
-                "MISSING" -> label("Versão estável indisponível", "Stable release unavailable")
-                "ERROR", "LIMIT" -> if (Release.PRIVATE) label("Não foi possível consultar. Confira o Tailscale.", "Could not check. Check Tailscale.") else label("Não foi possível consultar o GitHub.","Could not reach GitHub.")
-                else -> label("Nenhuma consulta concluída", "Not checked yet")
-            }
-        }
-        return Info(auto,title,state,url,busy)
+        val state = p.getString("state", null)
+        val found = p.getLong("found", if (state == "FOUND") p.getLong("checked", 0) else 0)
+        return Info(p.getBoolean("auto", true), installed, releaseDisplay(installed, tag, state,
+            found, p.getLong("until", 0), now(), busy))
     }
     fun open(c: Context) {
         val url = info(c).url ?: return
@@ -71,10 +62,12 @@ internal object Updates {
                 busy = false
                 val edit = p.edit().putLong("until",if (r.wait>0) System.currentTimeMillis()/1000 + r.wait else 0L)
                 if (id == epoch) {
+                    if (p.getString("state", null) == "FOUND" && !p.contains("found"))
+                        edit.putLong("found", p.getLong("checked", 0))
                     edit.putString("state",r.status.name).putLong("checked",System.currentTimeMillis()/1000)
                     when (r.status) {
-                        Release.Status.FOUND -> edit.putString("tag",r.tag)
-                        Release.Status.EMPTY, Release.Status.MISSING -> edit.remove("tag")
+                        Release.Status.FOUND -> edit.putString("tag",r.tag).putLong("found", System.currentTimeMillis()/1000)
+                        Release.Status.EMPTY, Release.Status.MISSING -> edit.remove("tag").remove("found")
                         else -> Unit
                     }
                 }

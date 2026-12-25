@@ -28,6 +28,7 @@ import com.tchello.edisciplinas.*
     val subjects=remember(catalog){catalog.entries.asSequence().filter {it.isReading()}.mapNotNull {it.courseId}.toSet()}
     var picked by rememberSaveable(campus.selected?.label){mutableStateOf<Long?>(null)}
     val course=picked?.takeIf {it==0L || it in subjects}
+    val labels = campus.courseOptions
     val rows=remember(catalog,m.stars,rules,course,campus.updates){
         val recent=campus.updates.asSequence().filterNot {it.read}.mapNotNull {it.entryId}.toHashSet()
         focusMaterials(catalog.entries,m.stars,rules,course,unread=recent)
@@ -35,14 +36,18 @@ import com.tchello.edisciplinas.*
     if(subjects.isEmpty() && !focused)return
     Column(Modifier.fillMaxWidth().padding(top=20.dp)) {
         Text("Materiais",style=type.titleLarge,fontWeight=FontWeight.Bold)
-        LazyRow(Modifier.fillMaxWidth().padding(vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            if(focused)item { FilterChip(course==null,{picked=null},{Text("Acompanhados")}) }
-            item { FilterChip(course==0L || (!focused && course==null),{picked=if(focused)0L else null},{Text("Todos")}) }
-            items(campus.courses.filter {it.id in subjects},key={it.id}) {row->
-                FilterChip(course==row.id,{picked=row.id},{Text(row.badge().ifBlank {row.displayTitle()})})
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val limit = maxWidth
+            LazyRow(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (focused) item { FilterChip(course == null, { picked = null }, { Text("Acompanhados") }) }
+                item { FilterChip(course == 0L || (!focused && course == null), { picked = if (focused) 0L else null }, { Text("Todos") }) }
+                items(campus.courses.filter { it.id in subjects }, key = { it.id }) { row ->
+                    FilterChip(course == row.id, { picked = row.id }, { Text(labels.getValue(row.id)) },
+                        modifier = Modifier.widthIn(max = limit).heightIn(min = 48.dp))
+                }
             }
         }
         if(rows.isEmpty()) Text("Sem outros materiais",style=type.bodyMedium,color=c.onSurfaceVariant)
-        rows.forEach {e->key(e.id) {StudyRow(e,m,"${e.course.substringBefore(" · ")} · ${e.section}")}}
+        rows.forEach {e->key(e.id) {StudyRow(e,m,"${labels[e.courseId] ?: e.course} · ${e.section}")}}
     }
 }

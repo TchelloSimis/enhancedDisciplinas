@@ -3,7 +3,7 @@ package com.tchello.edisciplinas.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import com.tchello.edisciplinas.GradeAnchors
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -18,6 +18,10 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight.Companion.SemiBold
 import androidx.compose.ui.unit.dp
+import com.tchello.edisciplinas.Campus
+import com.tchello.edisciplinas.LastRead
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import com.tchello.edisciplinas.moodle.GradeItem
 import com.tchello.edisciplinas.moodle.GradeReport
 import com.tchello.edisciplinas.moodle.MoodleException
@@ -25,26 +29,28 @@ import kotlinx.coroutines.CancellationException
 
 @Composable
 internal fun GradesView(
-    title: String,
+    campus: Campus, title: String,
     load: suspend () -> GradeReport,
     onClose: () -> Unit
 ) {
     BackHandler(onBack = onClose)
-    var attempt by remember(title) { mutableIntStateOf(0) }
-    var report by remember(title, attempt) { mutableStateOf<GradeReport?>(null) }
-    var failure by remember(title, attempt) { mutableStateOf<String?>(null) }
-    LaunchedEffect(title, attempt) {
+    var attempt by remember { mutableIntStateOf(0) }
+    var loading by remember(attempt) { mutableStateOf(true) }
+    var failure by remember(attempt) { mutableStateOf<String?>(null) }
+    LaunchedEffect(attempt) {
         try {
-            report = load()
+            campus.gradeRead = LastRead(load())
         } catch (e: CancellationException) {
             throw e
-        } catch (e: MoodleException) {
-            failure = e.reason.description
-        } catch (_: Exception) {
-            failure = "Não foi possível carregar as notas."
-        }
+        } catch (e: Exception) {
+            campus.gradeRead = campus.gradeRead?.afterFailure(e)
+            failure = (e as? MoodleException)?.reason?.description ?: "Não foi possível carregar as notas."
+        } finally { loading = false }
     }
-    val rows = report?.items
+    val report = campus.gradeRead
+    val rows = report?.data?.items
+    val anchors = remember { GradeAnchors() }
+    val rowKeys = remember(rows) { anchors.keys(rows.orEmpty()) }
     val error = failure
     Surface(Modifier.fillMaxSize().semantics { paneTitle = "Notas" }, color = c.surface) {
         Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
@@ -56,10 +62,16 @@ internal fun GradesView(
                     }
                     Text("Notas", Modifier.weight(1f).padding(horizontal = 8.dp).semantics { heading() },
                         style = type.headlineMedium, fontWeight = SemiBold)
-                    FilledTonalIconButton(onClick = { attempt++ }, enabled = rows != null || error != null) {
+                    FilledTonalIconButton(onClick = { attempt++ }, enabled = !loading) {
                         Icon(Icons.Rounded.Refresh, "Atualizar notas")
                     }
                 }
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().semantics {
+                    contentDescription = "Carregando notas"
+                })
+                if (error != null && report != null) Text("$error Última leitura: ${report.stamp}.",
+                    Modifier.padding(horizontal = 20.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = type.bodySmall, color = c.error)
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp, 8.dp, 20.dp, 32.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
@@ -67,7 +79,7 @@ internal fun GradesView(
                             color = c.onSurfaceVariant)
                     }
                     when {
-                        error != null -> item {
+                        error != null && rows == null -> item {
                             Surface(shape = RoundedCornerShape(28.dp), color = c.errorContainer) {
                                 Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(error, style = type.bodyLarge)
@@ -75,15 +87,11 @@ internal fun GradesView(
                                 }
                             }
                         }
-                        rows == null -> item {
-                            LinearProgressIndicator(Modifier.fillMaxWidth().semantics {
-                                contentDescription = "Carregando notas"
-                            })
-                        }
+                        rows == null -> Unit
                         rows.isEmpty() -> item {
                             Text("Nenhuma nota disponível.", style = type.bodyLarge, color = c.onSurfaceVariant)
                         }
-                        else -> items(rows) { GradeCard(it) }
+                        else -> items(rows.size, key = { rowKeys[it] }) { GradeCard(rows[it]) }
                     }
                 }
             }

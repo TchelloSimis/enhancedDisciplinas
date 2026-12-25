@@ -19,6 +19,15 @@ import androidx.compose.ui.text.font.FontWeight.Companion.Normal
 import androidx.compose.ui.unit.dp
 import com.tchello.edisciplinas.*
 import suite.updates.UpdateSection
+import suite.updates.releaseState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import com.tchello.edisciplinas.ui.Setting.*
 
 @Composable internal fun WebButton(m: StudyModel, label: String, path: String) {
     TextButton(onClick = {m.campus.web("https://edisciplinas.usp.br/$path")}) {
@@ -27,155 +36,222 @@ import suite.updates.UpdateSection
 }
 
 @Composable internal fun Settings(m: StudyModel) {
-    var confirm by remember { mutableStateOf(false) }
-    var replace by remember { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && !m.busy) m.importFile(uri)
-    }
-    fun select() { picker.launch(arrayOf("*/*")) }
-    val hasCalendar = m.imported != null || m.failedLoad
-    if (confirm || replace) CampusAlert(onDismissRequest = { confirm = false; replace = false },
-        title = { Text(if (replace) "Substituir a agenda local?" else "Apagar a agenda local?") },
-        text = { Text(if (replace) "O novo arquivo substitui os eventos salvos no app. O calendário da USP não muda." else "O app volta a mostrar exemplos. O calendário da USP não muda.") },
-        confirmButton = { TextButton({ if (replace) select() else m.remove(); confirm = false; replace = false }) { Text(if (replace) "Escolher arquivo" else "Apagar") } },
-        dismissButton = { TextButton({ confirm = false; replace = false }) { Text("Cancelar") } })
     val campus = m.campus
-    var notificationsOpen by rememberSaveable(campus.connected) { mutableStateOf(false) }
+    val hasCalendar = m.imported != null || m.failedLoad
+    val rows = settingsRows(campus.connected, hasCalendar)
+    val list = rememberLazyListState()
+    val info = releaseState()
+    var pending by rememberSaveable { mutableStateOf<Setting?>(null) }
+    var returnTo by remember { mutableStateOf<Setting?>(null) }
     val alerts = remember(campus.terms, campus.watchRules, campus.selected) {
         alertCourses(campus.terms, campus.watchRules, campus.selected)
     }
-    val notificationStatus = if (campus.connected) rememberNotificationStatus(campus, notificationsOpen) else null
-    if (campus.connected && notificationsOpen) {
-        NotificationCenter(campus, alerts, notificationStatus) { notificationsOpen = false }
+    val health = if (campus.connected) rememberNotificationStatus(campus, m.settingsSheet == NOTICES) else null
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !m.busy && !campus.active) m.importFile(uri)
     }
-    var choosingStart by rememberSaveable { mutableStateOf(false) }
-    if (choosingStart) StartDialog(m) { choosingStart = false }
-
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = pageSpace,
-        verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        item { Header("Ajustes") }
-        item { Account(m) }
-        item {
-            Column(Modifier.fillMaxWidth().clip(groupShape), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(Modifier.fillMaxWidth().background(c.surfaceContainerLow)
-                    .clickable(role = Role.Button) { choosingStart = true }
-                    .heightIn(min = 76.dp).padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Tela inicial", style = type.bodyLarge)
-                        Text(m.start.label, style = type.bodyMedium, color = c.primary, fontWeight = SemiBold)
-                    }
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.onSurfaceVariant)
-                }
-                Text("Na aba Hoje", Modifier.padding(start = 18.dp, top = 16.dp, bottom = 6.dp).semantics { heading() },
-                    style = type.titleMedium, color = c.primary)
-                val priority = if (m.showMaterials && (m.campus.active || !hasCalendar))
-                    "Salvos e materiais primeiro" else "Salvos primeiro"
-                PreferenceSwitch(priority, !m.eventsFirst) { m.prioritize(!it) }
-                if (m.campus.active || !hasCalendar) {
-                    PreferenceSwitch("Mostrar materiais", m.showMaterials) { m.showMaterials(it) }
-                }
+    fun select() {
+        if (!m.busy && !campus.active) try { picker.launch(arrayOf("*/*")) }
+        catch (_: Exception) { m.pickerFailure() }
+    }
+    fun close() {
+        returnTo = m.settingsSheet
+        m.settingsSheet = null
+    }
+    when (m.settingsSheet) {
+        START -> StartSheet(m, ::close)
+        NOTICES -> if (campus.connected) NotificationCenter(campus, alerts, health, ::close)
+        UPDATES -> CampusSheet("Atualizações", ::close) { UpdateSection() }
+        PRIVACY -> CampusSheet("Privacidade", ::close) { Privacy() }
+        else -> Unit
+    }
+    if ((pending == EXIT && campus.connected) || (pending == CLEAR && !campus.active)) ExitConfirmation(m) { pending = null }
+    if ((pending == IMPORT || pending == REMOVE) && !campus.active) {
+        val replace = pending == IMPORT
+        CampusAlert(onDismissRequest = { pending = null },
+            title = { Text(if (replace) "Substituir a agenda local?" else "Apagar a agenda local?") },
+            text = { Text(if (replace) "O novo arquivo substitui os eventos salvos no app. O calendário da USP não muda."
+                else "O app volta a mostrar exemplos. O calendário da USP não muda.") },
+            confirmButton = { TextButton({ pending = null; if (replace) select() else m.remove() }, enabled = !m.busy) {
+                Text(if (replace) "Escolher arquivo" else "Apagar") } },
+            dismissButton = { TextButton({ pending = null }) { Text("Cancelar") } })
+    }
+    LaunchedEffect(returnTo) {
+        val id = returnTo ?: return@LaunchedEffect
+        if (list.layoutInfo.visibleItemsInfo.none { it.key == id.name }) {
+            val index = rows.indexOfFirst { it.id == id }
+            if (index >= 0) list.scrollToItem(index + 2)
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = pageSpace) {
+        item("title") { Header("Ajustes") }
+        item("appearance") { Section("Aparência", first = true); ThemeSection() }
+        items(rows, key = { it.id.name }) { row ->
+            val id = row.id
+            if (row.top == 20) Section(id.group) else Spacer(Modifier.height(3.dp))
+            val shape = RoundedCornerShape(row.top.dp, row.top.dp, row.bottom.dp, row.bottom.dp)
+            val focus = remember { FocusRequester() }
+            if (returnTo == id) LaunchedEffect(id) {
+                withFrameNanos { }
+                focus.requestFocus(); returnTo = null
             }
-        }
-        if (campus.connected) item {
-            NotificationHealth(alerts.size, notificationStatus) { notificationsOpen = true }
-        }
-        if (!m.campus.active) {
-            item {
-                LocalSection("Calendário") {
-                    Text(when {
-                        m.failedLoad -> "Não foi possível abrir a agenda. Importe o arquivo de novo."
+            val base = Modifier.fillMaxWidth().clip(shape).background(c.surfaceContainerLow).focusRequester(focus)
+            val open: () -> Unit = {
+                if (id.sheet) m.settingsSheet = id
+            }
+            when (id) {
+                START -> SettingEntry(base, "Tela inicial", m.start.label, open = open)
+                PRIORITY -> PreferenceSwitch(base,
+                    if (m.showMaterials && (campus.active || !hasCalendar)) "Salvos e materiais primeiro em Hoje" else "Salvos primeiro em Hoje",
+                    !m.eventsFirst) { m.prioritize(!it) }
+                MATERIALS -> PreferenceSwitch(base, "Mostrar materiais em Hoje", m.showMaterials, m::showMaterials)
+                REFRESH -> Column {
+                    Action(base, when {
+                        campus.saving -> "Salvando cópia…"
+                        campus.writingRule -> "Salvando preferências…"
+                        campus.opening != null -> "Abrindo disciplina…"
+                        campus.syncing -> "Atualizando disciplinas…"
+                        else -> "Atualizar disciplinas"
+                    }, enabled = campus.canRefresh, click = campus::refresh)
+                    Coverage(campus)
+                }
+                NOTICES -> {
+                    val value = when (alerts.size) { 0 -> "Desativadas"; 1 -> "1 disciplina"; else -> "${alerts.size} disciplinas" }
+                    SettingEntry(base, "Notificações", value, health?.warning?.takeIf { alerts.isNotEmpty() }, open)
+                }
+                PUBLIC_PORTAL, PORTAL -> Action(base, "Abrir portal da USP") { campus.web() }
+                EXIT -> Action(base, "Sair neste aparelho", enabled = !campus.saving && !campus.writingRule,
+                    danger = true) { pending = EXIT }
+                LOGIN -> Action(base, "Entrar com a USP", enabled = !m.busy) { m.local(false); campus.signIn() }
+                RETURN -> Action(base, "Voltar à entrada", enabled = !m.busy) { m.local(false) }
+                CLEAR -> Action(base, "Limpar sessão local da USP", enabled = !m.busy, danger = true) { pending = CLEAR }
+                IMPORT -> Action(base, if (hasCalendar) "Substituir arquivo .ics" else "Importar arquivo .ics",
+                    enabled = !m.busy, status = listOfNotNull(when {
+                        m.busy || m.failedLoad -> null
                         hasCalendar -> "Horário de Brasília · Atualização manual"
                         else -> "Agenda de exemplo"
-                    }, style = type.bodyMedium, color = if (m.failedLoad) c.error else c.onSurfaceVariant)
-                    Spacer(Modifier.height(12.dp))
-                    FilledTonalButton({ if (hasCalendar) replace = true else select() },
-                        Modifier.fillMaxWidth(), enabled = !m.busy) {
-                        Text(if (hasCalendar) "Substituir arquivo .ics" else "Importar arquivo .ics")
+                    }, m.agendaStatus).joinToString("\n"), failed = m.agendaError) {
+                        if (hasCalendar) pending = IMPORT else select()
                     }
-                    WebButton(m, "Exportar no e-Disciplinas", "calendar/export.php")
-                    if (hasCalendar) TextButton({ confirm = true }, enabled = !m.busy,
-                        colors = ButtonDefaults.textButtonColors(contentColor = c.error)) {
-                        Text("Apagar agenda local")
-                    }
-                }
-            }
-            item {
-                LocalSection("Moodle USP") {
-                    WebButton(m, "Portal da USP", "my/")
-                    FilledTonalButton(m::checkUsp, Modifier.fillMaxWidth(), enabled = !m.checking) {
-                        Text(if (m.checking) "Consultando…" else "Verificar conexão")
-                    }
-                    m.status?.let {
-                        Text(it, Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                            style = type.bodyMedium)
-                    }
-                }
+                EXPORT -> Action(base, "Exportar no e-Disciplinas") { campus.web("${com.tchello.edisciplinas.auth.SITE}/calendar/export.php") }
+                REMOVE -> Action(base, "Apagar agenda local", enabled = !m.busy, danger = true) { pending = REMOVE }
+                CHECK -> Action(base, if (m.checking) "Consultando…" else "Verificar conexão", enabled = !m.checking,
+                    status = m.status, click = m::checkUsp)
+                PRIVACY -> SettingEntry(base, "Privacidade", open = open)
+                UPDATES -> SettingEntry(base, "Atualizações", info.display.summary, open = open)
             }
         }
-        item { ThemeSection() }
-        item { UpdateSection() }
     }
+}
+
+@Composable private fun Section(label: String, first: Boolean = false) {
+    Text(label, Modifier.padding(top = if (first) 10.dp else 18.dp, bottom = 6.dp).semantics { heading() },
+        style = type.titleMedium, fontWeight = SemiBold)
 }
 
 @Composable private fun ThemeSection() {
     val chosen = LocalAppearance.current
-    val context = androidx.compose.ui.platform.LocalContext.current
-    Column {
-        Text("Tema", Modifier.padding(start = 18.dp, bottom = 6.dp).semantics { heading() },
-            style = type.titleMedium, color = c.primary)
-        Column(Modifier.fillMaxWidth().clip(groupShape).selectableGroup(),
-            verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Appearance.entries.forEach { mode ->
-                val selected = chosen == mode
-                Row(Modifier.fillMaxWidth().background(if (selected) c.secondaryContainer else c.surfaceContainerLow)
-                    .selectable(selected, role = Role.RadioButton) { context.chooseAppearance(mode) }
-                    .heightIn(min = 54.dp).padding(horizontal = 18.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected, onClick = null)
-                    Text(mode.label, Modifier.weight(1f), style = type.bodyLarge,
-                        color = if (selected) c.onSecondaryContainer else c.onSurface,
-                        fontWeight = if (selected) SemiBold else Normal)
-                }
+    val context = LocalContext.current
+    val measure = rememberTextMeasurer()
+    val style = type.labelLarge.copy(fontWeight = SemiBold)
+    val width = Appearance.entries.maxOf { measure.measure(it.label, style, softWrap = false).size.width }
+    val density = LocalDensity.current.density
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val horizontal = inlineModes(constraints.maxWidth, width, density)
+        val shape = if (horizontal) CircleShape else groupShape
+        val base = Modifier.fillMaxWidth().clip(shape).background(c.surfaceContainerLow).selectableGroup().padding(3.dp)
+        val option: @Composable (Appearance, Modifier) -> Unit = { mode, modifier ->
+            val selected = chosen == mode
+            Row(modifier.clip(shape).background(if (selected) c.primary else c.surfaceContainerLow)
+                .selectable(selected, role = Role.RadioButton) { context.chooseAppearance(mode) }
+                .heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                if (!horizontal) RadioButton(selected, null, Modifier.padding(horizontal = 12.dp),
+                    colors = RadioButtonDefaults.colors(selectedColor = c.onPrimary))
+                Text(mode.label, if (horizontal) Modifier else Modifier.weight(1f), style = style,
+                    color = if (selected) c.onPrimary else c.onSurface,
+                    fontWeight = if (selected) SemiBold else Normal,
+                    textDecoration = if (horizontal && selected) androidx.compose.ui.text.style.TextDecoration.Underline else null)
             }
+        }
+        if (horizontal) Row(base) { Appearance.entries.forEach { option(it, Modifier.weight(1f)) } }
+        else Column(base, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Appearance.entries.forEach { option(it, Modifier.fillMaxWidth()) }
         }
     }
 }
 
-@Composable private fun PreferenceSwitch(label: String, checked: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(c.surfaceContainerLow)
-        .toggleable(checked, role = Role.Switch, onValueChange = change)
-        .heightIn(min = 56.dp).padding(horizontal = 18.dp, vertical = 6.dp),
+@Composable private fun SettingEntry(base: Modifier, label: String, value: String = "", warning: String? = null, open: () -> Unit) {
+    val measure = rememberTextMeasurer()
+    val name = type.bodyLarge.copy(fontWeight = SemiBold)
+    val detail = type.bodyMedium
+    val density = LocalDensity.current.density
+    Row(base.clickable(role = Role.Button, onClick = open).heightIn(min = 54.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.weight(1f)) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val stack = stackValue(measure.measure(label, name, softWrap = false).size.width,
+                    measure.measure(value, detail, softWrap = false).size.width, constraints.maxWidth, density)
+                if (stack) Column {
+                    Text(label, style = name); Text(value, style = detail, color = c.onSurfaceVariant)
+                } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, Modifier.weight(1f), style = name)
+                    if (value.isNotBlank()) Text(value, style = detail, color = c.onSurfaceVariant)
+                }
+            }
+            if (warning != null) Text(warning, color = c.error, style = type.bodyMedium)
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.primary)
+    }
+}
+
+@Composable private fun Action(base: Modifier, label: String, enabled: Boolean = true, danger: Boolean = false,
+                               status: String? = null, failed: Boolean = false, click: () -> Unit) {
+    Column(base.clickable(enabled = enabled, role = Role.Button, onClick = click).heightIn(min = 54.dp)
+        .padding(horizontal = 14.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.Center) {
+        Text(label, style = type.bodyLarge, fontWeight = SemiBold,
+            color = if (!enabled) c.onSurfaceVariant else if (danger) c.error else c.primary)
+        if (!status.isNullOrBlank()) Text(status, style = type.bodyMedium, color = if (failed) c.error else c.onSurfaceVariant)
+    }
+}
+
+@Composable private fun PreferenceSwitch(base: Modifier, label: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(base.toggleable(checked, role = Role.Switch, onValueChange = change)
+        .heightIn(min = 54.dp).padding(horizontal = 14.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = type.bodyLarge)
         Switch(checked, onCheckedChange = null)
     }
 }
 
-@Composable private fun StartDialog(m: StudyModel, close: () -> Unit) {
-    CampusAlert(onDismissRequest = close, title = { Text("Tela inicial") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+@Composable private fun StartSheet(m: StudyModel, close: () -> Unit) {
+    CampusSheet("Tela inicial", close) {
+        Column(Modifier.selectableGroup()) {
             Start.entries.forEach { value ->
                 val chosen = m.start == value
-                Row(Modifier.fillMaxWidth().selectable(chosen, role = Role.RadioButton) {
-                    m.choose(value)
-                    close()
-                }.heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically,
+                Row(Modifier.fillMaxWidth().clip(groupShape).background(if (chosen) c.secondaryContainer else c.surface)
+                    .selectable(chosen, role = Role.RadioButton) { m.choose(value); close() }
+                    .heightIn(min = 54.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     RadioButton(chosen, onClick = null)
                     Text(value.label, Modifier.weight(1f).padding(vertical = 10.dp), style = type.bodyLarge,
-                        fontWeight = if (chosen) SemiBold else Normal)
+                        color = if (chosen) c.onSecondaryContainer else c.onSurface, fontWeight = if (chosen) SemiBold else Normal)
                 }
             }
         }
-    }, confirmButton = { TextButton(close) { Text("Cancelar") } })
+        Text("A última aba de estudo pode ser Hoje, Disciplinas ou Biblioteca. A Biblioteca abre em Tudo.",
+            style = type.bodyMedium, color = c.onSurfaceVariant)
+    }
 }
 
-@Composable private fun LocalSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = groupShape, color = c.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth().padding(18.dp)) {
-            Text(title, Modifier.padding(bottom = 6.dp).semantics { heading() }, style = type.titleMedium)
-            content()
-        }
-    }
+@Composable private fun Privacy() {
+    Text("Conta USP", style = type.titleMedium, modifier = Modifier.semantics { heading() })
+    Text("Você entra na página da USP. O app guarda o acesso protegido no aparelho, não a senha. Ao confirmar uma entrega, o texto e o arquivo escolhidos vão para o Moodle.")
+    Text("Avisos", style = type.titleMedium, modifier = Modifier.semantics { heading() })
+    Text("O app pode consultar novidades em segundo plano. Os avisos podem mostrar títulos de materiais. Confira a tela bloqueada nas configurações do Android.")
+    Text("Neste aparelho", style = type.titleMedium, modifier = Modifier.semantics { heading() })
+    Text("Sair remove o acesso salvo, cookies, dados de leitura, marcadores e avisos da conta. Não revoga o acesso na USP. A agenda importada é apagada separadamente no modo local. Cópias exportadas ficam no destino que você escolheu.")
+    Text("Atualizações", style = type.titleMedium, modifier = Modifier.semantics { heading() })
+    Text("A consulta pública ao GitHub informa seu endereço IP, mas não envia dados acadêmicos nem a sessão USP. Você pode desativar a busca automática em Atualizações.")
 }

@@ -44,6 +44,34 @@ class NativeSubmissionTest {
         val replies = responses.iterator()
         return MoodleClient { url -> Fake(url, replies.next()).also { requests.add(it) } }
     }
+    @Test fun readOnlyRoundTripWhenOnlyAssignmentRulesTimeOut() {
+        val api = client("EOF", fresh, config, fresh)
+        val local = SubmissionDraft(t, text = input.text, file = input.file).received(initial)
+        val unavailable = local.received(api.submission("dummy", t))
+        assertNull(unavailable.reviewInput())
+        assertTrue(unavailable.recoverable)
+        val restored = unavailable.received(api.submission("dummy", t)).reviewInput()!!
+        assertEquals(input.text, restored.text)
+        assertSame(input.file, restored.file)
+        assertEquals(4, requests.size)
+        assertTrue(requests.all { "wsfunction=mod_assign_get_" in it.form })
+    }
+
+    @Test fun missingAckCannotReplayOrFinalizeAutomatically() {
+        val api = client(config, fresh, receipt, config, fresh, "EOF", config, draft, config, draft)
+        val local = SubmissionDraft(t, text = input.text, file = input.file, review = input,
+            view = initial, checkAgain = false)
+        val sending = local.confirm(input)!!
+        val outcome = sending.completed(api.commitSubmission("dummy", t, initial, input))
+        assertTrue(outcome.checkAgain && outcome.dirty)
+        assertNull(outcome.confirm(input))
+        val checked = outcome.received(api.submission("dummy", t))
+        assertTrue(checked.recoverable)
+        assertNull(checked.reviewInput())
+        assertEquals(1, requests.count { "mod_assign_save_submission" in it.form })
+        assertEquals(0, requests.count { "mod_assign_submit_for_grading" in it.form })
+    }
+
     @Test fun saveFileAndTextThenSeparateFinalization() {
         val api = client(config, fresh, receipt, config, fresh, "[]", config, draft, config, draft, "[]", config, sent)
         assertEquals(SubmissionAction.DRAFT, initial.action)

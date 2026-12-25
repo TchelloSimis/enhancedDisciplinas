@@ -58,3 +58,26 @@ internal data class WatchEdit(
             knownSections = topics.knownSections + visible + ids)
     }
 }
+// Retained only in the current Campus; no course, section or draft goes into SavedState.
+internal data class RuleDrafts(
+    val edits: Map<Long, WatchEdit> = emptyMap(),
+    val pending: Pair<Long, WatchRule>? = null,
+    val receipt: Pair<Long, Boolean>? = null
+) {
+    val canClose get() = pending == null
+    fun edit(id: Long, value: WatchEdit?): RuleDrafts {
+        if (pending?.first == id) return this
+        return copy(edits = if (value == null) edits - id else edits + (id to value), receipt = null)
+    }
+    fun start(id: Long, expected: WatchRule): RuleDrafts {
+        check(canClose)
+        return copy(pending = id to expected, receipt = null)
+    }
+    fun finished(id: Long, actual: WatchRule?): RuleDrafts {
+        if (pending?.first != id) return this
+        val ok = actual != null && actual == pending.second
+        return copy(edits = if (ok) edits - id else edits, pending = null, receipt = id to ok)
+    }
+    fun enrolled(ids: Set<Long>) = RuleDrafts(edits.filterKeys { it in ids },
+        pending?.takeIf { it.first in ids }, receipt?.takeIf { it.first in ids })
+}

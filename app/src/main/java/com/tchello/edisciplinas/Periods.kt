@@ -36,3 +36,15 @@ internal fun Course.displayTitle():String {
     val clean=title.removePrefix(head).trimStart(' ','-','–','—',':')
     return suffix.replace(clean,"").ifBlank { title.ifBlank { code.ifBlank { "Disciplina $id" } } }
 }
+internal fun courseTitles(courses: List<Course>): Map<Long,String> {
+    val names = courses.associate { it.id to listOf(it.badge(),it.displayTitle()).filter(String::isNotBlank).distinct().joinToString(" · ") }
+    val repeated = names.values.groupingBy { it }.eachCount()
+    return names.mapValues { (id,name) -> if (repeated.getValue(name)>1) "$name · $id" else name }
+}
+
+internal fun courseLabels(courses: List<Course>): Map<Long, String> {
+    val full = courseTitles(courses)
+    val short = courses.associate { it.id to it.badge().ifBlank { it.displayTitle() } }
+    val counts = short.values.groupingBy { it }.eachCount()
+    return short.mapValues { (id, text) -> if (counts.getValue(text) > 1) full.getValue(id) else text }
+}

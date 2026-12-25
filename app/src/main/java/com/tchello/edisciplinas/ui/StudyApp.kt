@@ -68,7 +68,7 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
             }
         }
     }
-    LaunchedEffect(navigation.confirmed,campus.connected,model.localMode) {
+    LaunchedEffect(navigation.confirmed,campus.connected,model.localMode,campus.selected) {
         val page=navigation.confirmed
         trail=ArrayList(visitPage(trail,page))
         model.rememberPage(dockIndex(page))
@@ -85,6 +85,7 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
     LaunchedEffect(catalog) {
         if(campus.active && model.detail!=null && model.detail?.id !in catalog.ids) model.detail=null
     }
+    LaunchedEffect(campus.names) { model.reconcileCourse() }
     val course = model.course
     val main=(campus.connected || (model.localMode && !campus.active)) && !campus.closing && !campus.restoring
     val searching=navigation.confirmed in 2..3 && model.query.isNotEmpty()
@@ -97,10 +98,11 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
     BackHandler(detail != null || course != null) {
         if (model.detail != null) model.detail = null else model.course = null
     }
-    LaunchedEffect(campus.notificationCourse,campus.connected,campus.refreshing,campus.saving,course,detail,campus.portal,campus.reading,campus.reportCourse) {
+    LaunchedEffect(campus.notificationCourse,campus.connected,campus.refreshing,campus.saving,course,detail,campus.portal,
+        campus.reading,campus.reportCourse,campus.editingRules,model.settingsSheet) {
         val id=campus.notificationCourse?:return@LaunchedEffect
         // Never discard a draft, dismiss an open document or take over a sign-in.
-        if(!campus.connected || campus.refreshing || campus.saving || course!=null || detail!=null ||
+        if(!campus.connected || campus.refreshing || campus.saving || campus.editingRules || model.settingsSheet!=null || course!=null || detail!=null ||
             campus.portal!=null || campus.reading!=null || campus.reportCourse!=null)return@LaunchedEffect
         campus.notificationCourse=null
         val term=campus.terms.entries.firstOrNull {(_,rows)->rows.any {it.id==id}}?.key?:return@LaunchedEffect
@@ -110,14 +112,18 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
     }
     val obscured=campus.reportCourse!=null || campus.reading!=null || campus.portal!=null
     val context = LocalContext.current
-    val settingsVisible = main && navigation.confirmed == 4 && course == null && detail == null && !obscured
-    LaunchedEffect(settingsVisible) { if (settingsVisible) Updates.enter(context) }
+    val settingsVisible = main && navigation.confirmed == 4 && course == null && detail == null
+    LaunchedEffect(settingsVisible) {
+        if (settingsVisible && !model.settingsVisible) Updates.enter(context)
+        model.settingsVisible = settingsVisible
+    }
+    BackHandler(campus.cancellable, campus::cancelConnection)
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().then(if(obscured) Modifier.clearAndSetSemantics { } else Modifier)) {
         val wide = useStudyRail(maxWidth.value, maxHeight.value)
         if (campus.restoring || campus.closing || (campus.active && !campus.connected && campus.syncing)) {
             Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally) {
                 CircularProgressIndicator()
-                if(campus.active) TextButton({campus.logout()}) { Text("Cancelar") }
+                if(campus.cancellable) TextButton(campus::cancelConnection) { Text("Cancelar") }
             }
         } else if (!campus.connected && (campus.active || !model.localMode)) {
             Welcome(model)
@@ -168,6 +174,10 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
         }
     }
     StudySheets(model)
+    if (campus.connected) {
+        campus.editingCourse?.let { id -> key(id) { FollowEditor(campus, id) } }
+        if (campus.showingHidden) HiddenEditor(campus)
+    }
     if(campus.portal==null) Box(Modifier.fillMaxSize().safeDrawingPadding(),contentAlignment=Alignment.BottomCenter) {
         SnackbarHost(snack,Modifier.padding(bottom=if(obscured)24.dp else 88.dp))
     }
@@ -219,8 +229,8 @@ internal fun Entry.whenLabel(today: LocalDate? = null): String {
             if (supporting.isNotBlank() && supporting != e.title) Text(supporting, style = type.bodyMedium, color = c.onSurfaceVariant)
         }
         if(e.preview!=null && model.campus.active) IconButton({model.campus.read(e)}) {
-            if(e.isPhoto()) Icon(Icons.Rounded.ZoomIn,"Ver imagem: ${e.title}",tint=c.primary)
-            else Icon(Icons.AutoMirrored.Rounded.MenuBook,"Ler ${e.title}",tint=c.primary)
+            if(e.isPhoto()) Icon(Icons.Rounded.ZoomIn,"Ver imagem: ${e.title} · ${e.course}",tint=c.primary)
+            else Icon(Icons.AutoMirrored.Rounded.MenuBook,"Ler ${e.title} · ${e.course}",tint=c.primary)
         }
     }
 }
@@ -236,10 +246,11 @@ internal fun Entry.whenLabel(today: LocalDate? = null): String {
         if (upcoming.isEmpty()) {
             if (!m.campus.syncing && !home.hasDates) item {
                 Text(when {
-                    m.failedLoad -> "Agenda indisponível"
+                    !m.campus.active && m.failedLoad -> "Agenda indisponível"
+                    m.campus.localCopy || m.campus.failed.isNotEmpty() -> "Nenhum prazo próximo nos dados disponíveis"
                     m.campus.active -> "Nenhum prazo próximo"
                     else -> "Nenhum evento próximo"
-                }, Modifier.padding(top = 16.dp), color = if (m.failedLoad) c.error else c.onSurfaceVariant)
+                }, Modifier.padding(top = 16.dp), color = if (!m.campus.active && m.failedLoad) c.error else c.onSurfaceVariant)
             }
             return
         }
@@ -271,12 +282,12 @@ internal fun Entry.whenLabel(today: LocalDate? = null): String {
     fun LazyListScope.bookmarks() {
         if (saved.isNotEmpty()) {
             item { Subhead("Salvos") }
-            items(saved) { StudyRow(it,m,if (it.date == null) it.course else "${it.course} · ${it.whenLabel(today)}") }
+            items(saved, key = { "saved:${it.id}" }) { StudyRow(it,m,if (it.date == null) it.course else "${it.course} · ${it.whenLabel(today)}") }
         }
         if(m.showMaterials && m.campus.connected) item { TodayMaterials(m,catalog) }
         else if(m.showMaterials && home.materials.isNotEmpty()) {
             item { Subhead("Materiais") }
-            items(home.materials) { StudyRow(it,m,it.course) }
+            items(home.materials, key = { "reading:${it.id}" }) { StudyRow(it,m,it.course) }
         }
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pageSpace) {
@@ -291,11 +302,13 @@ internal fun Entry.whenLabel(today: LocalDate? = null): String {
                 else TextButton({ go(3) }) { Text(if (demo) "Exemplo" else "Agenda") }
             }
         }
+        if (m.campus.active) item("coverage") { Coverage(m.campus) }
+        if (m.eventsFirst) agenda()
         if(m.campus.active) {
-            item { Coverage(m.campus) }
-            item { Updates(m,go) }
+            item("news") { Updates(m,go) }
             item { TodayTiles(catalog,m.campus.syncing && m.campus.loaded.isEmpty()) {contents=it} }
         }
-        if (m.eventsFirst) { agenda(); bookmarks() } else { bookmarks(); agenda() }
+        bookmarks()
+        if (!m.eventsFirst) agenda()
     }
 }

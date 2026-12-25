@@ -32,67 +32,102 @@ internal val WatchKind.label get()=when(this) {
     WatchKind.FORUM->"Fóruns"
     WatchKind.GRADE->"Notas"
 }
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun FollowButton(campus:Campus, course:Course) {
-    var open by remember(course.id){mutableStateOf(false)}
-    val rule=campus.watchRules[course.id]?:WatchRule()
-    val name=course.badge().ifBlank {course.displayTitle()}
-    IconButton({open=true},enabled=!campus.writingRule) {
-        Icon(when {rule.notify.isNotEmpty()->Icons.Rounded.NotificationsActive;rule.follow.isNotEmpty()->Icons.Rounded.Bookmarks;else->Icons.Rounded.MoreHoriz},"Opções de $name")
+@Composable internal fun FollowButton(campus: Campus, course: Course) {
+    val rule = campus.watchRules[course.id] ?: WatchRule()
+    val name = campus.courseOptions[course.id] ?: course.displayTitle()
+    IconButton({ campus.editingCourse = course.id }, enabled = !campus.writingRule) {
+        Icon(when {
+            rule.notify.isNotEmpty() -> Icons.Rounded.NotificationsActive
+            rule.follow.isNotEmpty() -> Icons.Rounded.Bookmarks
+            else -> Icons.Rounded.MoreHoriz
+        }, "Opções de $name")
     }
-    if(!open)return
-    val context=LocalContext.current
-    var edit by remember(rule) { mutableStateOf(WatchEdit(rule)) }
-    val topics = rememberTopics(campus, course.id)
+}
+
+@Composable internal fun RuleProgress(campus: Campus, id: Long) {
+    val text = when {
+        campus.writingRule -> "Salvando preferências…"
+        campus.saving -> "Aguarde o fim da cópia."
+        campus.refreshing -> "Aguarde a atualização das matrículas."
+        campus.ruleDrafts.receipt == (id to false) -> "Não foi possível salvar. Tente novamente."
+        else -> return
+    }
+    Text(text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = type.bodyMedium,
+        color = if (campus.ruleDrafts.receipt == (id to false)) c.error else c.onSurfaceVariant)
+}
+
+// Hosted above the lazy list: rotation or a relayout of the course cards cannot orphan a save.
+@Composable internal fun FollowEditor(campus: Campus, id: Long) {
+    val context = LocalContext.current
+    val rule = campus.watchRules[id] ?: WatchRule()
+    val topics = rememberTopics(campus, id)
+    val edit = campus.ruleDrafts.edits[id] ?: WatchEdit(rule)
     val chosen = edit.result(topics.labels.keys, topics.complete)
-    fun save() {
-        if (chosen != null && (campus.watchRules[course.id] ?: WatchRule()) == rule &&
-            !campus.writingRule && !campus.saving) {
-            campus.configure(course.id, chosen)
-            open = false
+    val dirty = chosen != rule
+    val waiting = campus.permissionRule != null || !campus.ruleDrafts.canClose
+    val available = campus.locks.visibility && !waiting
+    var discard by remember { mutableStateOf(false) }
+    fun change(next: WatchEdit) {
+        if (campus.permissionRule == null) campus.ruleDrafts = campus.ruleDrafts.edit(id,
+            next.takeUnless { it.result(topics.labels.keys, topics.complete) == rule })
+    }
+    fun close() {
+        if (!waiting) {
+            campus.ruleDrafts = campus.ruleDrafts.edit(id, null)
+            campus.editingCourse = null
         }
     }
-    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
-        save()
+    fun dismiss() { if (!waiting) { if (dirty) discard = true else close() } }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        val candidate = campus.permissionRule
+        campus.permissionRule = null
+        if (candidate?.first == id && campus.editingCourse == id && chosen == candidate.second &&
+            (campus.watchRules[id] ?: WatchRule()) == edit.original) campus.configure(id, candidate.second)
     }
-    ModalBottomSheet(onDismissRequest={open=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
-        DialogBars()
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp).padding(bottom=24.dp)) {
-            Text("Acompanhar na aba Hoje",style=type.headlineMedium,fontWeight=SemiBold)
-            Text(listOf(course.badge(),course.displayTitle()).filter { it.isNotBlank() }.joinToString(" · "),
-                style=type.titleMedium,color=c.primary,modifier=Modifier.padding(vertical=10.dp))
-            WatchKind.entries.forEach { kind ->
-                val on = kind in edit.follow
-                val ring = kind in edit.alerts
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).heightIn(min = 52.dp).toggleable(on, role = Role.Checkbox) { checked ->
-                        edit = if (checked) edit.copy(follow = edit.follow + kind)
-                            else edit.copy(follow = edit.follow - kind, alerts = edit.alerts - kind)
+    CampusSheet("Acompanhar em Hoje", ::dismiss, canDismiss = !waiting) {
+        Text(campus.names[id] ?: "Disciplina $id", style = type.titleMedium, color = c.primary)
+        RuleProgress(campus, id)
+        WatchKind.entries.forEach { kind ->
+            val on = kind in edit.follow
+            val ring = kind in edit.alerts
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).heightIn(min = 52.dp)
+                    .toggleable(on, enabled = !waiting, role = Role.Checkbox) { checked ->
+                        change(if (checked) edit.copy(follow = edit.follow + kind)
+                            else edit.copy(follow = edit.follow - kind, alerts = edit.alerts - kind))
                     }, verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(on, null, Modifier.padding(horizontal = 10.dp))
-                        Text(kind.label, style = type.titleMedium)
-                    }
-                    IconToggleButton(ring, { enable ->
-                        edit = edit.alert(kind, enable).copy(follow = if (enable) edit.follow + kind else edit.follow)
-                    }) {
-                        Icon(if (ring) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
-                            "Notificar: ${kind.label}")
-                    }
+                    Checkbox(on, null, Modifier.padding(horizontal = 10.dp))
+                    Text(kind.label, style = type.titleMedium)
                 }
-                if (kind == WatchKind.MATERIAL && on) TopicPicker(topics, edit) { edit = it }
+                IconToggleButton(ring, { enable ->
+                    change(edit.alert(kind, enable).copy(follow = if (enable) edit.follow + kind else edit.follow))
+                }, enabled = !waiting) {
+                    Icon(if (ring) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
+                        "Notificar: ${kind.label} · ${campus.courseOptions[id]}")
+                }
             }
-            if (edit.alerts.isNotEmpty() && !Changes.enabled(context))
-                Text("Permita as notificações no Android.", style = type.bodyMedium, color = c.error)
-            Button({
-                if (edit.alerts.isNotEmpty() && Build.VERSION.SDK_INT >= 33 && !Changes.enabled(context))
-                    permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                else save()
-            }, Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 52.dp),
-                enabled = chosen != null && !campus.writingRule && !campus.saving) { Text("Salvar preferências") }
-            TextButton({campus.configure(course.id,WatchRule(hidden=true));open=false},Modifier.fillMaxWidth(),enabled=!campus.refreshing && !campus.writingRule) {
-                Text("Ocultar neste semestre")
-            }
+            if (kind == WatchKind.MATERIAL && on && !waiting) TopicPicker(topics, edit, ::change)
         }
+        if (edit.alerts.isNotEmpty() && !Changes.enabled(context))
+            Text("Notificações bloqueadas pelo Android. O acompanhamento em Hoje continua.", style = type.bodyMedium, color = c.error)
+        Button({
+            if (chosen != null && campus.locks.visibility && campus.permissionRule == null) {
+                if (edit.alerts.isNotEmpty() && Build.VERSION.SDK_INT >= 33 && !Changes.enabled(context)) {
+                    campus.permissionRule = id to chosen
+                    try { permission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                    catch (_: Exception) { campus.permissionRule = null; campus.configure(id, chosen) }
+                } else campus.configure(id, chosen)
+            }
+        }, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = chosen != null && dirty && available) {
+            Text("Salvar preferências")
+        }
+        if (dirty) Text("Salve ou descarte as alterações antes de ocultar.", style = type.bodySmall)
+        else Text("Ocultar pausa os avisos e preserva suas escolhas e novidades.", style = type.bodySmall)
+        TextButton({ campus.configure(id, rule.copy(hidden = true)) },
+            Modifier.fillMaxWidth(), enabled = available && !dirty) { Text("Ocultar neste semestre") }
+        if (discard) CampusAlert(onDismissRequest = { discard = false }, title = { Text("Descartar alterações?") },
+            confirmButton = { TextButton(::close) { Text("Descartar") } },
+            dismissButton = { TextButton({ discard = false }) { Text("Continuar editando") } })
     }
 }
 
@@ -161,23 +196,25 @@ internal fun WatchEdit.topicLabel(labels: Map<String, String>): String {
     if (missing.isNotEmpty()) Text("Há tópicos indisponíveis.", style = type.bodySmall, color = c.error)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun HiddenCourses(campus:Campus) {
-    val hidden=campus.offerings.filter {campus.watchRules[it.id]?.hidden==true}
-    if(hidden.isEmpty()) return
-    var open by remember(campus.selected){mutableStateOf(false)}
-    TextButton({open=true}) {Icon(Icons.Rounded.VisibilityOff,null);Spacer(Modifier.width(8.dp));Text("Ocultas (${hidden.size})")}
-    if(open)ModalBottomSheet(onDismissRequest={open=false}) {
-        DialogBars()
-        LazyColumn(Modifier.fillMaxWidth(),contentPadding=PaddingValues(start=22.dp,end=22.dp,bottom=30.dp)) {
-            item {Text("Ocultas · ${campus.selected?.label}",style=type.headlineSmall,fontWeight=SemiBold)}
-            items(hidden,key={it.id}) {course ->
-                Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)){Text("${course.code} · ${course.id}",style=type.labelLarge,color=c.primary);Text(course.displayTitle(),style=type.titleMedium)}
-                    TextButton({campus.configure(course.id,WatchRule());open=false},enabled=!campus.writingRule&&!campus.refreshing){Text("Reexibir")}
-                }
-            }
-        }
+@Composable internal fun HiddenCourses(campus: Campus) {
+    val hidden = campus.offerings.filter { campus.watchRules[it.id]?.hidden == true }
+    if (hidden.isNotEmpty()) TextButton({ campus.showingHidden = true }) {
+        Icon(Icons.Rounded.VisibilityOff, null); Spacer(Modifier.width(8.dp)); Text("Ocultas (${hidden.size})")
+    }
+}
+
+@Composable internal fun HiddenEditor(campus: Campus) {
+    val hidden = campus.offerings.filter { campus.watchRules[it.id]?.hidden == true }
+    CampusSheet("Ocultas · ${campus.selected?.label}", { if (!campus.writingRule) campus.showingHidden = false }, canDismiss = !campus.writingRule) {
+        if (hidden.isEmpty()) Text("Nenhuma disciplina oculta.")
+        hidden.forEach { course -> key(course.id) {
+            val rule = campus.watchRules.getValue(course.id)
+            val title = "${course.displayTitle()} · ${course.id}"
+            Text(title, style = type.titleMedium)
+            RuleProgress(campus, course.id)
+            TextButton({ campus.configure(course.id, rule.copy(hidden = false)) }, Modifier.fillMaxWidth()
+                .semantics { contentDescription = "Reexibir $title" }, enabled = campus.locks.visibility) { Text("Reexibir") }
+        } }
     }
 }
 
@@ -191,7 +228,7 @@ internal fun WatchEdit.topicLabel(labels: Map<String, String>): String {
     Column(Modifier.fillMaxWidth().padding(top=16.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             Text(if(unread.isEmpty())"Novidades" else "Novidades · ${unread.size}",Modifier.weight(1f),style=type.titleLarge,fontWeight=SemiBold)
-            if(tracked.isNotEmpty()) IconButton({campus.checkNow(true)},enabled=!campus.syncing && !campus.checkingNow && !campus.writingRule) {
+            if(tracked.isNotEmpty()) IconButton({campus.checkNow(true)},enabled=!campus.syncing && !campus.checkingNow && !campus.writingRule && !campus.saving) {
                 if(campus.checkingNow)CircularProgressIndicator(Modifier.size(22.dp),strokeWidth=2.dp) else Icon(Icons.Rounded.Refresh,"Verificar novidades")
             }
         }
@@ -200,7 +237,11 @@ internal fun WatchEdit.topicLabel(labels: Map<String, String>): String {
         } else {
             if(tracked.any {it in campus.watchFailures}) Text("Não foi possível verificar todas as novidades.",style=type.bodyMedium,color=c.error)
             if(tracked.any {campus.watchRules[it]?.notify?.isNotEmpty()==true} && !Changes.enabled(context)) Text("Notificações bloqueadas pelo Android.",style=type.bodyMedium,color=c.error)
-            if(list.isEmpty())Text(if(campus.checking.isEmpty()) "Sem novidades" else "Verificando…",style=type.bodyMedium,color=c.onSurfaceVariant)
+            if(list.isEmpty())Text(when {
+                campus.checking.isNotEmpty() || campus.syncing -> "Verificando…"
+                campus.localCopy || tracked.any { it in campus.failed || it in campus.watchFailures } -> "Nenhuma novidade na última leitura."
+                else -> "Sem novidades"
+            },style=type.bodyMedium,color=c.onSurfaceVariant)
             (if(expanded)list else list.take(3)).forEach { n ->
                 Surface({
                     val item=campus.catalog.entries.firstOrNull {it.courseId==n.courseId && it.id==n.entryId}
@@ -208,8 +249,11 @@ internal fun WatchEdit.topicLabel(labels: Map<String, String>): String {
                     else if(item!=null)m.detail=item
                     else {m.course=campus.names[n.courseId];campus.select(n.courseId)}
                     campus.markNews(setOf(n.id));Changes.cancelCourse(context,n.courseId)
-                },Modifier.fillMaxWidth().padding(top=5.dp),shape=RoundedCornerShape(18.dp),color=if(n.read)c.surfaceContainerLow else c.secondaryContainer) {
+                },Modifier.fillMaxWidth().padding(top=5.dp).semantics {
+                    stateDescription = if (n.read) "Lida" else "Não lida"
+                },shape=RoundedCornerShape(18.dp),color=if(n.read)c.surfaceContainerLow else c.secondaryContainer) {
                     Column(Modifier.padding(16.dp)) {
+                        if (!n.read) Text("Não lida", style = type.labelLarge, fontWeight = SemiBold)
                         val label = when {
                             n.fileUpdated -> "Arquivo atualizado"
                             n.kind == WatchKind.MATERIAL -> "Novo material"
