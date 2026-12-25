@@ -59,8 +59,9 @@ class MoodleClient internal constructor(internal val open: (URL) -> HttpsURLConn
     ))
 
     fun courses(token: String): List<Course> = enrollment(token).courses
-    fun enrollment(token:String): Enrollment {
-        val userId = currentUserId(rest(token, "core_webservice_get_site_info"))
+    fun enrollment(token:String): Enrollment = enrollment(token, siteUser(token))
+    internal fun siteUser(token: String) = currentUserId(rest(token, "core_webservice_get_site_info"))
+    internal fun enrollment(token: String, userId: Long): Enrollment {
         val courses = parseCourses(rest(token, ENROL, "userid" to userId.toString(), "returnusercount" to "0"))
         return Enrollment(userId,courses.distinctBy { it.id })
     }

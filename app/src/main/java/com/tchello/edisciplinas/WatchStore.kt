@@ -47,19 +47,25 @@ internal class WatchStore(root: File, token: String, owner: Long) {
             Unit
         }
         private const val MAX_BYTES = 16 * 1024 * 1024
-        private const val VERSION = 4
+        private const val VERSION = 5
         private const val REBASE = "resume-without-backlog"
-        private val generations = mutableMapOf<File, Any>()
+        private val generations = mutableMapOf<File, Generation>()
         private val base64 = Base64.getUrlEncoder().withoutPadding()
     }
 
     private val key = SecretKeySpec(sessionKey(token, "watch/data/$owner"), "AES")
     private val file = File(root, "watch-" + base64.encodeToString(sessionKey(token, "watch/name/$owner"))).canonicalFile
     private val temp = File(file.path + ".tmp")
-    private val generation = synchronized(generations) { generations.getOrPut(file) { Any() } }
+    private val generation = synchronized(generations) { generations.getOrPut(file) { Generation() } }
 
     private data class Scope(val courseId: Long, val kind: WatchKind)
+    // MATERIAL is the whole course contents endpoint. A grade/forum refusal is narrower.
+    private class Generation {
+        @Volatile var denied = emptySet<Scope>()
+        val revisions = mutableMapOf<Scope, Any>()
+    }
     private class State(val writable: Boolean = true) {
+        val denied = mutableSetOf<Scope>()
         val rules = mutableMapOf<Long, WatchRule>()
         // Presence, even with an empty set, means the first successful load has occurred.
         val seen = mutableMapOf<Scope, MutableSet<String>>()
@@ -69,7 +75,10 @@ internal class WatchStore(root: File, token: String, owner: Long) {
     }
 
     private inline fun <T> locked(inactive: T, action: State.() -> T): T = synchronized(generations) {
-        if (generations[file] !== generation) inactive else load().action()
+        if (generations[file] !== generation) inactive else load().apply {
+            denied.addAll(generation.denied)
+            generation.denied = denied.toSet()
+        }.action()
     }
 
     data class Preferences(val rules: Map<Long, WatchRule>, val feed: List<News>, val favorites: Set<String>)
@@ -80,26 +89,67 @@ internal class WatchStore(root: File, token: String, owner: Long) {
     // the removal of the last rule. Read a single revision for the initial account projection.
     fun preferences(): Preferences = locked<Preferences?>(null) {
         requireWritable()
-        Preferences(rules, feed.filterNot { rules[it.courseId]?.hidden == true }, favorites)
+        Preferences(rules, feed.filter { rules[it.courseId]?.hidden != true && permits(it.courseId, it.kind) }, favorites)
     } ?: throw IOException("Retired watch store")
+
+    fun permits(id: Long, kind: WatchKind = WatchKind.MATERIAL): Boolean {
+        val denied = generation.denied
+        return Scope(id, WatchKind.MATERIAL) !in denied && Scope(id, kind) !in denied
+    }
+
+    // All instances (job and UI) share the same gate for this account. Only a read
+    // started after the last refusal can reopen it. Never clear the pending queue.
+    fun revision(id: Long, kind: WatchKind) = synchronized(generations) { generation.revisions[Scope(id, kind)] }
+    fun deny(id: Long, kind: WatchKind) = synchronized(generations) {
+        val key = Scope(id, kind)
+        generation.revisions[key] = Any()
+        generation.denied = generation.denied + key // Fail closed even on a storage error.
+        locked(Unit) { save(this) }
+    }
+    fun validate(id: Long, kind: WatchKind, revision: Any?) = synchronized(generations) {
+        val key = Scope(id, kind)
+        if (generations[file] !== generation || generation.revisions[key] !== revision) return@synchronized false
+        if (key in generation.denied) locked(Unit) {
+            requireWritable()
+            denied.remove(key)
+            save(this)
+            generation.denied = denied.toSet()
+        }
+        permits(id, kind)
+    }
+
+    // Check the live rule, permissions and queue together at the actual emission boundary.
+    fun deliver(id: Long, rule: WatchRule, items: List<News>, post: () -> Boolean): Boolean = locked(false) {
+        requireWritable()
+        rules[id] == rule && !rule.hidden && items.isNotEmpty() && items.all {
+            it.courseId == id && it.kind in rule.notify && it.id in queue && permits(id, it.kind)
+        } && post()
+    }
 
     fun rules(): Map<Long, WatchRule> = locked(emptyMap()) { rules }
 
     fun favorites(): Set<String> = locked(emptySet()) { favorites.toSet() }
 
-    fun toggleFavorite(id: String): Set<String> = locked(emptySet()) {
+    fun toggleFavorite(id: String): Set<String> = favorite(id, null)
+    fun setFavorite(id: String, saved: Boolean): Set<String> = favorite(id, saved)
+    private fun favorite(id: String, saved: Boolean?): Set<String> = locked(emptySet()) {
+        requireWritable()
         require(id.length in 1..160 && (id.startsWith("usp:") || id.startsWith("summary:")))
-        if (!favorites.remove(id)) favorites.add(id)
+        val desired = saved ?: (id !in favorites)
+        val changed = if (desired) favorites.add(id) else favorites.remove(id)
         require(favorites.size <= 100000)
-        save(this)
+        if (changed) save(this)
         favorites.toSet()
     }
 
+    class RuleChanged : IOException("Rule changed")
+
     // Visibility is not a rule replacement. Keep unread items and the frozen topic selection.
     // The first valid scan on return absorbs the hidden interval, including newly added topics.
-    fun visibility(courseId: Long, hidden: Boolean) = locked(Unit) {
+    fun visibility(courseId: Long, hidden: Boolean, expected: WatchRule? = null) = locked(Unit) {
         requireWritable()
         val old = rules[courseId] ?: WatchRule()
+        if (expected != null && old != expected) throw RuleChanged()
         if (old.hidden == hidden) return@locked
         val next = old.copy(hidden = hidden)
         if (next == WatchRule()) rules.remove(courseId) else rules[courseId] = next
@@ -108,7 +158,7 @@ internal class WatchStore(root: File, token: String, owner: Long) {
         save(this)
     }
 
-    fun set(courseId: Long, rule: WatchRule) = locked(Unit) {
+    fun set(courseId: Long, rule: WatchRule, expected: WatchRule? = null) = locked(Unit) {
         requireWritable()
         val material = WatchKind.MATERIAL in rule.follow && !rule.hidden
         val sections = if (material) rule.sections.toSet() else emptySet()
@@ -122,6 +172,7 @@ internal class WatchStore(root: File, token: String, owner: Long) {
         val normalized = rule.copy(follow = rule.follow.toSet(), notify = rule.notify intersect rule.follow,
             sections = sections, includeNewTopics = auto, knownSections = known)
         val old=rules[courseId] ?: WatchRule()
+        if (expected != null && old != expected) throw RuleChanged()
         if (old == normalized) return@locked
         if (normalized == WatchRule()) rules.remove(courseId) else rules[courseId] = normalized
         // Starting again must not send a backlog from the disabled interval.
@@ -139,6 +190,7 @@ internal class WatchStore(root: File, token: String, owner: Long) {
     /** Call only on successful loads. An empty list is a valid baseline, not a deletion. */
     fun observe(courseId: Long, kind: WatchKind, signals: List<Signal>, expected:WatchRule?=null): List<News> = locked(emptyList()) {
         val rule = rules[courseId] ?: return@locked emptyList()
+        if (!permits(courseId, kind)) return@locked emptyList()
         if ((expected!=null && expected!=rule) || rule.hidden || kind !in rule.follow) return@locked emptyList()
         val batch = signals.filter { it.kind == kind }.associateBy { it.key }
         if (signals.isNotEmpty() && batch.isEmpty()) return@locked emptyList()
@@ -189,7 +241,7 @@ internal class WatchStore(root: File, token: String, owner: Long) {
         if (kind in rule.notify) additions else emptyList()
     }
 
-    fun feed(): List<News> = locked(emptyList()) { feed.filterNot { rules[it.courseId]?.hidden == true } }
+    fun feed(): List<News> = locked(emptyList()) { feed.filter { rules[it.courseId]?.hidden != true && permits(it.courseId, it.kind) } }
 
     fun pending(courseId:Long):List<News> = locked(emptyList()) { feed.filter { it.courseId==courseId && rules[courseId]?.hidden == false && it.id in queue && !it.read } }
     fun acknowledge(ids:Set<String>)=settle(ids,false)
@@ -197,7 +249,7 @@ internal class WatchStore(root: File, token: String, owner: Long) {
     private fun settle(ids:Set<String>,read:Boolean) = locked(Unit) {
         var changed = false
         for ((i, item) in feed.withIndex()) {
-            if(item.id !in ids)continue
+            if (item.id !in ids || !permits(item.courseId, item.kind)) continue
             if(queue.remove(item.id))changed=true
             if(read && !item.read){ feed[i]=item.copy(read=true);changed=true }
         }
@@ -250,6 +302,9 @@ internal class WatchStore(root: File, token: String, owner: Long) {
                 }
                 if (version >= 4) repeat(readInt().also { require(it in 0..100000) }) {
                     state.favorites.add(readUTF().also { require(it.length in 1..160) })
+                }
+                if (version >= 5) repeat(readInt().also { require(it in 0..100000) }) {
+                    state.denied.add(Scope(readLong(), WatchKind.valueOf(readUTF())))
                 }
                 if (available() != 0) throw IOException("Invalid watch snapshot")
             }
@@ -309,6 +364,8 @@ internal class WatchStore(root: File, token: String, owner: Long) {
                 }
                 writeInt(state.favorites.size)
                 state.favorites.forEach { writeUTF(it) }
+                writeInt(state.denied.size)
+                state.denied.forEach { writeLong(it.courseId); writeUTF(it.kind.name) }
             }
         }
         if (buffer.size() > MAX_BYTES - 28) throw IOException("Watch snapshot full")

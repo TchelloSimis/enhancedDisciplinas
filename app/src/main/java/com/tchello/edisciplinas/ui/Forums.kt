@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight.Companion.SemiBold
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tchello.edisciplinas.Campus
+import com.tchello.edisciplinas.WatchKind
 import com.tchello.edisciplinas.ForumReading
 import com.tchello.edisciplinas.LastRead
 import com.tchello.edisciplinas.deniesAccess
@@ -108,7 +109,7 @@ private fun ForumContents(campus: Campus, e: Entry, reading: ForumReading, selec
         val anchor = list.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? Long
         try {
             val course = requireNotNull(e.courseId)
-            val window = campus.scoped(course) { token, _ ->
+            val window = campus.scoped(course, WatchKind.FORUM) { token, _ ->
                 val id = if (next) requireNotNull(prior).id
                     else campus.api.resolveForum(token, course, requireNotNull(e.moduleId))
                 forumWindow(prior, id, next, anchor) { page -> campus.api.forumPage(token, id, page) }
@@ -193,7 +194,7 @@ private fun Conversation(campus: Campus, e: Entry, forumId: Long, discussion: Lo
     LaunchedEffect(attempt) {
         try {
             val course = requireNotNull(e.courseId)
-            posts = campus.scoped(course) { token, _ -> campus.api.forumPosts(token, course, forumId, discussion) }
+            posts = campus.scoped(course, WatchKind.FORUM) { token, _ -> campus.api.forumPosts(token, course, forumId, discussion) }
         } catch (ex: Exception) {
             if (ex.deniesAccess()) denied(ex) else error = ex.forumError()
         }

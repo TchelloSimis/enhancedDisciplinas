@@ -61,6 +61,11 @@ import kotlinx.coroutines.CancellationException
 }
 
 @Composable internal fun Coverage(campus:Campus) {
+    if (campus.connected && !campus.preferencesReady) {
+        Text("Não foi possível ler os salvos e as preferências. Recarregue para ver as disciplinas.",
+            style = type.bodyMedium, color = c.error)
+        TextButton(campus::retryPreferences, enabled = campus.canRefresh) { Text("Recarregar preferências") }
+    }
     if(!campus.syncing && !campus.localCopy && campus.failed.isEmpty() && campus.error==null)return
     Column(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
         if(campus.syncing && campus.loaded.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())

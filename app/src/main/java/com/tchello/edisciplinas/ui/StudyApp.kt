@@ -106,7 +106,7 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
             campus.portal!=null || campus.reading!=null || campus.reportCourse!=null)return@LaunchedEffect
         campus.notificationCourse=null
         val term=campus.terms.entries.firstOrNull {(_,rows)->rows.any {it.id==id}}?.key?:return@LaunchedEffect
-        if(campus.watchRules[id]?.hidden==true)return@LaunchedEffect
+        if(!campus.preferencesReady || campus.watchRules[id]?.hidden==true)return@LaunchedEffect
         if(campus.selected!=term)campus.switchPeriod(term) else campus.refresh()
         campus.reloadNews();navigation.jump(0)
     }
@@ -303,12 +303,14 @@ internal fun Entry.whenLabel(today: LocalDate? = null): String {
             }
         }
         if (m.campus.active) item("coverage") { Coverage(m.campus) }
-        if (m.eventsFirst) agenda()
-        if(m.campus.active) {
-            item("news") { Updates(m,go) }
-            item { TodayTiles(catalog,m.campus.syncing && m.campus.loaded.isEmpty()) {contents=it} }
+        if (!m.campus.active || m.campus.preferencesReady) {
+            if (m.eventsFirst) agenda()
+            if (m.campus.active) {
+                item("news") { Updates(m,go) }
+                item { TodayTiles(catalog,m.campus.syncing && m.campus.loaded.isEmpty()) {contents=it} }
+            }
+            bookmarks()
+            if (!m.eventsFirst) agenda()
         }
-        bookmarks()
-        if (!m.eventsFirst) agenda()
     }
 }

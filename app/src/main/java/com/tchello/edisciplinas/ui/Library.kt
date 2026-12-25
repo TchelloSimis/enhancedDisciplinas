@@ -87,6 +87,12 @@ private val options = listOf(Shelf.ALL, Shelf.SAVED)
     val query=m.query.trim()
     val keyboardUp=WindowInsets.ime.getBottom(LocalDensity.current)>0
     val short=LocalConfiguration.current.screenHeightDp<540 || LocalDensity.current.fontScale>1.15f
+    if (m.campus.active && !m.campus.preferencesReady) {
+        if (short || keyboardUp) LazyColumn(Modifier.fillMaxSize(), contentPadding = pageSpace) {
+            item { Coverage(m.campus) }
+        }
+        return
+    }
     val saved=if(savedOnly)m.stars else null
     val groups by produceState<List<CourseGroup>?>(null,catalog,query,saved) {
         value=withContext(Dispatchers.Default) { groupLibrary(catalog.search(query,saved){ensureActive()}) }
@@ -175,7 +181,7 @@ private val options = listOf(Shelf.ALL, Shelf.SAVED)
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ if(backDispatcher!=null)backDispatcher.onBackPressed() else m.detail=null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Voltar") }
             Text(if (demo) "Exemplo" else e.section, Modifier.weight(1f), style = type.labelLarge, color = c.onSurfaceVariant)
-            IconToggleButton(saved, { m.star(e.id) }) { Icon(if (saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,if (saved) "Remover dos salvos" else "Salvar") }
+            IconToggleButton(saved, { m.star(e.id, it) }, enabled = !m.campus.active || m.campus.preferencesReady) { Icon(if (saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,if (saved) "Remover dos salvos" else "Salvar") }
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp,vertical = 20.dp)) {
             Text(e.title, style = type.headlineLarge, fontWeight = SemiBold)

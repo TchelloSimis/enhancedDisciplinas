@@ -81,7 +81,7 @@ import com.tchello.edisciplinas.*
                             if (rule.hidden || rule.notify.isEmpty()) return@items
                             val edit = drafts[course.id]?.takeIf { it.original == rule } ?: WatchEdit(rule)
                             AlertCourseRow(campus, course, edit, pending?.first == course.id,
-                                onEdit = { campus.ruleDrafts = campus.ruleDrafts.edit(course.id, it) },
+                                onEdit = { campus.ruleDrafts = campus.ruleDrafts.editAlert(course.id, it) },
                                 onSave = { save(course, it) })
                         }
                     }
@@ -128,19 +128,14 @@ import com.tchello.edisciplinas.*
             }
             if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
             else if (topics != null) {
-                val next = edit.result(topics.labels.keys, topics.complete)
-                fun change(value: WatchEdit) {
-                    onEdit(value.takeUnless { it.result(topics.labels.keys, topics.complete) == rule })
-                }
+                val next = edit.notificationResult(topics.labels.keys, topics.complete)
                 Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 8.dp)) {
                     WatchKind.entries.forEach { kind ->
                         val on = kind in edit.alerts
                         TopicRow(kind.label, on) {
-                            val updated = edit.alert(kind, !on)
-                            // Muting materials leaves their existing scope in Hoje untouched.
-                            change(if (on && kind == WatchKind.MATERIAL) WatchEdit(rule, alerts = updated.alerts) else updated)
+                            onEdit(edit.alert(kind, !on))
                         }
-                        if (on && kind == WatchKind.MATERIAL) TopicPicker(topics, edit, ::change)
+                        if (on && kind == WatchKind.MATERIAL) TopicPicker(topics, edit, onEdit)
                     }
                     if (dirty) {
                         RuleProgress(campus, course.id)

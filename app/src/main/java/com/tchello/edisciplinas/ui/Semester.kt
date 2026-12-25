@@ -86,7 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
         val cols=if(maxWidth>=360.dp && LocalDensity.current.fontScale<=1.12f && rows.size>1)2 else 1
         LazyColumn(Modifier.fillMaxSize(),contentPadding=pageSpace,verticalArrangement=Arrangement.spacedBy(10.dp)) {
             item { TermHeading("Disciplinas",campus); HiddenCourses(campus) }
-            if(rows.isEmpty()) item { Text(if(campus.offerings.isEmpty()) "Nenhuma disciplina" else "Todas as disciplinas estão ocultas") }
+            if(campus.preferencesReady && rows.isEmpty()) item { Text(if(campus.offerings.isEmpty()) "Nenhuma disciplina" else "Todas as disciplinas estão ocultas") }
             items(rows.chunked(cols),key={it.first().id}) { pair ->
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                     pair.forEach { row ->
@@ -153,12 +153,12 @@ import androidx.compose.ui.text.style.TextOverflow
     }
     val compact=subject.format=="tiles" || sections.size>6 || entries.size>22
     // Store explicit decisions, not inversions of a default that changes at the compact threshold.
-    var opened by rememberSaveable(subject.id) { mutableStateOf(arrayListOf<String>()) }
-    var closed by rememberSaveable(subject.id) { mutableStateOf(arrayListOf<String>()) }
+    var opened by rememberSaveable(subject.id) { mutableStateOf<List<String>>(emptyList()) }
+    var closed by rememberSaveable(subject.id) { mutableStateOf<List<String>>(emptyList()) }
     fun expanded(id: String) = id in opened || id !in closed && (!compact || sections.size == 1)
     fun expand(id: String, show: Boolean) {
-        opened = ArrayList(if (show) opened + id else opened - id)
-        closed = ArrayList(if (show) closed - id else closed + id)
+        opened = if (show) opened + id else opened - id
+        closed = if (show) closed - id else closed + id
     }
     val listState=rememberLazyListState()
     androidx.activity.compose.BackHandler(tasksOnly && m.detail==null && campus.reading==null && campus.reportCourse==null && campus.portal==null) {

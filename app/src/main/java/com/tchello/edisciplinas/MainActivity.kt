@@ -53,14 +53,14 @@ class StudyModel(app: Application) : AndroidViewModel(app) {
     fun prioritize(value: Boolean) { eventsFirst = value; prefs.edit().putBoolean("eventsFirst",value).apply() }
     var showMaterials by mutableStateOf(prefs.getBoolean("materials",true)); private set
     fun showMaterials(value: Boolean) { showMaterials = value; prefs.edit().putBoolean("materials",value).apply() }
-    internal val campus=Campus(app,viewModelScope,{
+    internal val campus=Campus(AndroidCampusIo(app),viewModelScope,{
         detail=null;course=null;query="";filter=Shelf.ALL;settingsSheet=null
     },{ message=it })
     val stars: Set<String> get() = if(campus.active) campus.favorites else localStars
     private var localStars by mutableStateOf(prefs.getStringSet("stars",emptySet()).orEmpty().toSet()); private set
-    fun star(id: String) {
-        if(campus.active) { campus.toggle(id); return }
-        localStars = if (id in localStars) localStars - id else localStars + id
+    fun star(id: String, saved: Boolean) {
+        if(campus.active) { campus.toggle(id, saved); return }
+        localStars = if (saved) localStars + id else localStars - id
         prefs.edit().putStringSet("stars",stars).apply()
     }
     var now by mutableStateOf(Instant.now()); private set

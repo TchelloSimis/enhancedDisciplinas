@@ -60,7 +60,7 @@ import com.tchello.edisciplinas.ui.Setting.*
     }
     when (m.settingsSheet) {
         START -> StartSheet(m, ::close)
-        NOTICES -> if (campus.connected) NotificationCenter(campus, alerts, health, ::close)
+        NOTICES -> if (campus.connected && campus.preferencesReady) NotificationCenter(campus, alerts, health, ::close)
         UPDATES -> CampusSheet("Atualizações", ::close) { UpdateSection() }
         PRIVACY -> CampusSheet("Privacidade", ::close) { Privacy() }
         else -> Unit
@@ -117,7 +117,9 @@ import com.tchello.edisciplinas.ui.Setting.*
                 }
                 NOTICES -> {
                     val value = when (alerts.size) { 0 -> "Desativadas"; 1 -> "1 disciplina"; else -> "${alerts.size} disciplinas" }
-                    SettingEntry(base, "Notificações", value, health?.warning?.takeIf { alerts.isNotEmpty() }, open)
+                    if (campus.preferencesReady) {
+                        SettingEntry(base, "Notificações", value, health?.warning?.takeIf { alerts.isNotEmpty() }, open)
+                    } else Action(base, "Notificações indisponíveis", enabled = false, click = {})
                 }
                 PUBLIC_PORTAL, PORTAL -> Action(base, "Abrir portal da USP") { campus.web() }
                 EXIT -> Action(base, "Sair neste aparelho", enabled = !campus.saving && !campus.writingRule,
@@ -181,12 +183,12 @@ import com.tchello.edisciplinas.ui.Setting.*
     }
 }
 
-@Composable private fun SettingEntry(base: Modifier, label: String, value: String = "", warning: String? = null, open: () -> Unit) {
+@Composable private fun SettingEntry(modifier: Modifier, label: String, value: String = "", warning: String? = null, open: () -> Unit) {
     val measure = rememberTextMeasurer()
     val name = type.bodyLarge.copy(fontWeight = SemiBold)
     val detail = type.bodyMedium
     val density = LocalDensity.current.density
-    Row(base.clickable(role = Role.Button, onClick = open).heightIn(min = 54.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+    Row(modifier.clickable(role = Role.Button, onClick = open).heightIn(min = 54.dp).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Column(Modifier.weight(1f)) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -205,9 +207,9 @@ import com.tchello.edisciplinas.ui.Setting.*
     }
 }
 
-@Composable private fun Action(base: Modifier, label: String, enabled: Boolean = true, danger: Boolean = false,
+@Composable private fun Action(modifier: Modifier, label: String, enabled: Boolean = true, danger: Boolean = false,
                                status: String? = null, failed: Boolean = false, click: () -> Unit) {
-    Column(base.clickable(enabled = enabled, role = Role.Button, onClick = click).heightIn(min = 54.dp)
+    Column(modifier.clickable(enabled = enabled, role = Role.Button, onClick = click).heightIn(min = 54.dp)
         .padding(horizontal = 14.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
         verticalArrangement = Arrangement.Center) {
         Text(label, style = type.bodyLarge, fontWeight = SemiBold,
@@ -216,8 +218,8 @@ import com.tchello.edisciplinas.ui.Setting.*
     }
 }
 
-@Composable private fun PreferenceSwitch(base: Modifier, label: String, checked: Boolean, change: (Boolean) -> Unit) {
-    Row(base.toggleable(checked, role = Role.Switch, onValueChange = change)
+@Composable private fun PreferenceSwitch(modifier: Modifier, label: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(modifier.toggleable(checked, role = Role.Switch, onValueChange = change)
         .heightIn(min = 54.dp).padding(horizontal = 14.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = type.bodyLarge)

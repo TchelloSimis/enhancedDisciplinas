@@ -35,7 +35,7 @@ internal val WatchKind.label get()=when(this) {
 @Composable internal fun FollowButton(campus: Campus, course: Course) {
     val rule = campus.watchRules[course.id] ?: WatchRule()
     val name = campus.courseOptions[course.id] ?: course.displayTitle()
-    IconButton({ campus.editingCourse = course.id }, enabled = !campus.writingRule) {
+    IconButton({ campus.editingCourse = course.id }, enabled = campus.preferencesReady && !campus.writingRule) {
         Icon(when {
             rule.notify.isNotEmpty() -> Icons.Rounded.NotificationsActive
             rule.follow.isNotEmpty() -> Icons.Rounded.Bookmarks

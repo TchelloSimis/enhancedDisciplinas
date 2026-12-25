@@ -1,7 +1,6 @@
 package com.tchello.edisciplinas
 
 import com.tchello.edisciplinas.moodle.MoodleException
-import com.tchello.edisciplinas.moodle.Enrollment
 import kotlinx.coroutines.*
 
 internal fun Exception.deniesAccess() = this is MoodleException &&
@@ -10,8 +9,8 @@ internal fun Exception.deniesAccess() = this is MoodleException &&
 
 // A blocking call may finish while cancellation is already in flight. Preserve an explicit
 // rejection for the account fence, without ever publishing late success as a new session.
-internal suspend fun guardedEnrollment(dispatcher: CoroutineDispatcher, read: () -> Enrollment,
-                                       inspect: (Result<Enrollment>) -> Unit): Result<Enrollment> {
+internal suspend fun <T> guardedEnrollment(dispatcher: CoroutineDispatcher, read: () -> T,
+                                       inspect: (Result<T>) -> Unit): Result<T> {
     val result = runCatching { runInterruptible { read() } }
     withContext(NonCancellable + dispatcher) { inspect(result) }
     return result

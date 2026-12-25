@@ -44,6 +44,14 @@ internal data class WatchEdit(
             includeNewTopics = includeNew, knownSections = known))
     }
 
+    // The notification center edits bells, not what is followed in Hoje. Keep the
+    // in-progress topic choice in this instance even when the bell is muted.
+    fun notificationResult(visible: Set<String>, complete: Boolean): WatchRule? = when {
+        original.hidden -> null
+        WatchKind.MATERIAL !in alerts -> original.copy(follow = original.follow + alerts, notify = alerts)
+        else -> result(visible, complete)
+    }
+
     // null is an incomplete selection, not permission to widen it to "all".
     fun result(visible: Set<String>, complete: Boolean): WatchRule? {
         if (original.hidden) return null
@@ -69,6 +77,11 @@ internal data class RuleDrafts(
         if (pending?.first == id) return this
         return copy(edits = if (value == null) edits - id else edits + (id to value), receipt = null)
     }
+    // A temporarily muted draft can project exactly the saved rule. Compare the
+    // editor, not its projection; the student can still turn the bell back on.
+    fun editAlert(id: Long, value: WatchEdit?): RuleDrafts =
+        edit(id, value?.takeUnless { it == WatchEdit(it.original) })
+
     fun start(id: Long, expected: WatchRule): RuleDrafts {
         check(canClose)
         return copy(pending = id to expected, receipt = null)

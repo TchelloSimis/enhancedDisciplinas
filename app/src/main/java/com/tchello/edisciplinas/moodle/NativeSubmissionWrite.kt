@@ -116,13 +116,13 @@ internal class SubmissionResult(val view: SubmissionView, val verified: Boolean)
 
 /** One explicit confirmation, never a retry. Recheck after staging, before the actual save. */
 internal fun MoodleClient.commitSubmission(token: String, target: SubmissionTarget, before: SubmissionView,
-    input: SubmissionInput): SubmissionResult {
+    input: SubmissionInput, active: () -> Boolean = { true }): SubmissionResult {
     require(target == before.target && input.problem(before) == null)
     check(sending.add(target))
     try {
         fun preflight() {
-            check(submission(token, target) == before)
-            check(!Thread.currentThread().isInterrupted)
+            check(active() && submission(token, target) == before)
+            check(active() && !Thread.currentThread().isInterrupted)
         }
         preflight()
         val assignment = "assignmentid" to target.assignment.toString()
@@ -137,12 +137,14 @@ internal fun MoodleClient.commitSubmission(token: String, target: SubmissionTarg
                 params += "plugindata[onlinetext_editor][itemid]" to "0"
             }
             input.file?.let {
+                check(active())
                 val draft = upload(token, target.user, it)
                 params += "plugindata[files_filemanager]" to draft
                 preflight()
             }
         }
         val function = if (finish) "mod_assign_submit_for_grading" else "mod_assign_save_submission"
+        check(active())
         val accepted = try {
             val body = rest(token, function, *params.toTypedArray())
             (decode(body) as? JSONArray)?.length() == 0

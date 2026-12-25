@@ -1,10 +1,6 @@
 package com.tchello.edisciplinas
 
-import android.app.Application
 import android.net.Uri
-import android.os.SystemClock
-import android.webkit.CookieManager
-import android.webkit.WebStorage
 import androidx.compose.runtime.*
 import com.tchello.edisciplinas.auth.*
 import com.tchello.edisciplinas.moodle.*
@@ -49,11 +45,11 @@ internal class Portal(val start:String, val signingIn:Boolean) {
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-internal class Campus(private val app:Application,private val scope:CoroutineScope,
+internal class Campus(private val io: CampusIo,private val scope:CoroutineScope,
     private val reset:()->Unit,private val notice:(String)->Unit) {
-    internal val api = courseClient(app)
-    private val store = SessionStore(app)
-    private val flow by lazy { MoodleMobileSso(SystemClock::elapsedRealtime) }
+    internal val api = io.api
+    private val checks = io.checks
+    private val flow by lazy { MoodleMobileSso(io::elapsed) }
     private var access:String?=null
     private var generation=0L
     private var worker:Job?=null
@@ -71,7 +67,7 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
     var terms by mutableStateOf<Map<Period,List<Course>>>(emptyMap());private set
     var selected by mutableStateOf<Period?>(null);private set
     var refreshing by mutableStateOf(false);private set
-    val courses get() = visibleCourses(offerings,watchRules)
+    val courses get() = if (preferencesReady) visibleCourses(offerings,watchRules) else emptyList()
     var names by mutableStateOf<Map<Long,String>>(emptyMap()); private set
     var catalog by mutableStateOf(StudyCatalog(emptyList())); private set
     var loaded by mutableStateOf<Set<Long>>(emptySet()); private set
@@ -82,9 +78,13 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
     val connected get() = owner != null
 
     private val drafts = mutableMapOf<SubmissionTarget, SubmissionSession>()
+    private fun SubmissionTarget.matches(row: Entry) = row.kind == "assign" && row.courseId == course &&
+        row.moduleId == module && row.assignmentId == assignment
+    internal fun listed(target: SubmissionTarget) = !closing && owner == target.user && target.course in names &&
+        watches?.permits(target.course) == true && allRows[target.course].orEmpty().any { target.matches(it) }
     fun submissionSession(course: Long, module: Long, assignment: Long): SubmissionSession? {
         val target = SubmissionTarget(course, module, assignment, owner ?: return null)
-        if (closing || course !in names) return null
+        if (!listed(target)) return null
         return drafts.getOrPut(target) { SubmissionSession(this, target, scope) }
     }
     private fun releaseSubmission(entry: Entry?) {
@@ -103,7 +103,8 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
     var showingHidden by mutableStateOf(false)
     val editingRules get() = editingCourse != null || showingHidden || writingRule
     val courseOptions by derivedStateOf { courseLabels(courses) }
-    private var expectedOwner: Long? = null
+    internal fun owns(token: String) = scope.isActive && access == token && !closing
+    internal fun rejectAccess() { logout(); notice("Acesso não confirmado. Entre novamente.") }
     private var loginPending = false
     private var accepting by mutableStateOf(false)
     private var accountGeneration = 0L
@@ -118,12 +119,13 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
     }
 
     fun restore() {
+        val stamp = checks.stamp
         worker=scope.launch {
-            val token = try { withContext(Dispatchers.IO) { store.read() } }
+            val token = try { withContext(Dispatchers.IO) { io.readToken() } }
                 catch (e:CancellationException) { throw e }
                 catch (_:Exception) { error="Não foi possível recuperar a sessão. Entre novamente.";null }
             restoring=false
-            if(token!=null) connect(token,false)
+            if (token != null && stamp == checks.stamp) connect(token, false)
         }
     }
     fun signIn() {
@@ -149,7 +151,9 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
     fun read(e:Entry) {
         if(connected && e.preview!=null && e.courseId in names && e in catalog.entries) reading=e
     }
-    private var watches:WatchStore?=null
+    private var watches by mutableStateOf<WatchStore?>(null)
+    val preferencesReady get() = watches != null
+    private var staleRule = false
     private val scanning=mutableMapOf<Long,Job>()
     var watchRules by mutableStateOf<Map<Long,WatchRule>>(emptyMap());private set
     var updates by mutableStateOf<List<News>>(emptyList());private set
@@ -161,13 +165,30 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
     var checking by mutableStateOf<Set<Long>>(emptySet());private set
     var notificationCourse by mutableStateOf<Long?>(null)
     val offerings get()=terms[selected].orEmpty()
+    private fun receiveFeed(db: WatchStore, feed: List<News>) {
+        if (db === watches) updates = feed.filter { db.permits(it.courseId, it.kind) && watchRules[it.courseId]?.hidden == false }
+    }
+    internal fun denied(id: Long, kind: WatchKind) {
+        watchFailures = watchFailures + id
+        updates = updates.filterNot { it.courseId == id && (kind == WatchKind.MATERIAL || it.kind == kind) }
+        if (kind == WatchKind.GRADE && reportCourse == id) gradeRead = null
+        if (kind == WatchKind.FORUM && forumRead?.course == id) forumRead = null
+        if (kind != WatchKind.MATERIAL) return
+        if (id in names) failed += id
+        retireDrafts { it.course == id }
+        val disk = index; val user = owner
+        if (user != null) scope.launch(cacheWorker) { disk?.forget(user, id) }
+        if (reading?.courseId == id || reportCourse == id) closeSheet()
+        ahead.clear(); sectionNames -= id; allRows -= id; knownFresh -= id; loaded -= id
+        catalog = StudyCatalog(catalog.entries.filterNot { it.courseId == id })
+    }
     fun reloadNews() {
         val db=watches?:return
         scope.launch {
             try {
-                val feed=withContext(cacheWorker){db.feed()}
+                val feed=withContext(cacheWorker){db.preferences().feed}
                 if(db===watches){
-                    updates=feed
+                    receiveFeed(db, feed)
                 }
             }
             catch(e:CancellationException){throw e}catch(_:Exception){if(db===watches)notice("Não foi possível abrir as novidades.")}
@@ -176,7 +197,7 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
     fun markNews(ids:Set<String>) {
         val db=watches?:return
         scope.launch {
-            try { val feed=withContext(cacheWorker){db.markRead(ids);db.feed()};if(db===watches)updates=feed }
+            try { val feed=withContext(cacheWorker){db.markRead(ids);db.preferences().feed};if(db===watches)receiveFeed(db, feed) }
             catch(e:CancellationException){throw e}catch(_:Exception){if(db===watches)notice("Não foi possível marcar como lida.")}
         }
     }
@@ -199,22 +220,22 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
         scope.launch {
             try {
                 val (rules,feed)=withContext(cacheWorker) {
-                    if (visibility) db.visibility(id, rule.hidden) else db.set(id, rule)
+                    if (visibility) db.visibility(id, rule.hidden, before) else db.set(id, rule, before)
                     db.preferences()
                 }
                 if(db!==watches)return@launch
                 val saved = rules[id] ?: WatchRule()
                 check(saved == rule)
-                watchRules=rules;updates=feed
+                watchRules=rules;receiveFeed(db, feed)
                 ruleDrafts = ruleDrafts.finished(id, saved)
                 if (editingCourse == id) editingCourse = null
                 if (visibility) showingHidden = false
                 val scheduled = runCatching {
-                    Changes.ruleChanged(app,id)
-                    Changes.schedule(app,rules)
+                    checks.ruleChanged(io, id)
+                    io.schedule(rules)
                 }.getOrDefault(false)
                 val blocked = !saved.hidden && saved.notify.isNotEmpty() &&
-                    !runCatching { Changes.enabled(app) }.getOrDefault(false)
+                    !runCatching { io.allowed() }.getOrDefault(false)
                 notice(when {
                     !scheduled -> "Preferência salva. Não foi possível agendar os avisos."
                     blocked -> "Preferência salva. Notificações bloqueadas pelo Android."
@@ -233,7 +254,13 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
                         finally {if(epoch==generation)syncing=false}
                     }
                 } else scanCourse(id)
-            }catch(e:CancellationException){throw e}catch(_:Exception){if(db===watches)notice("Não foi possível salvar a preferência.")}
+            } catch (e: CancellationException) { throw e }
+            catch (e: WatchStore.RuleChanged) {
+                if (db === watches) {
+                    staleRule = true
+                    notice("As preferências mudaram. Feche a edição e atualize as disciplinas.")
+                }
+            } catch (_: Exception) { if (db === watches) notice("Não foi possível salvar a preferência.") }
             finally {
                 if (db === watches) {
                     ruleDrafts = ruleDrafts.finished(id, null)
@@ -246,14 +273,14 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
     fun checkNow(force:Boolean=false) {
         val token=access?:return
         if(syncing || closing || saving || writingRule || reading!=null || portal!=null || reportCourse!=null)return
-        val now=SystemClock.elapsedRealtime()
+        val now=io.elapsed()
         val epoch=generation
         for(id in names.keys) {
             val rule=watchRules[id]?:continue
             if(rule.hidden || rule.follow.isEmpty() || id in checking || id in fetching)continue
             if(!force && now-(lastCheck[id]?:-60000L)<60000L)continue
             lastCheck[id]=now
-            if(rule.follow.all {it==WatchKind.GRADE})scanCourse(id)
+            if(rule.follow.all {it==WatchKind.GRADE} && watches?.permits(id)==true)scanCourse(id)
             else scope.launch { retrieve(id,epoch,token) }
         }
     }
@@ -261,18 +288,26 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
         val db=watches?:return;val token=access?:return;val user=owner?:return
         if(watchRules[id]?.let { !it.hidden && it.follow.isNotEmpty() }!=true || id !in names)return
         val rows=allRows[id]?.takeIf {id in knownFresh}
-        val stamp=Changes.stamp
+        val stamp=checks.stamp
         scanning.remove(id)?.cancel()
-        lastCheck[id]=SystemClock.elapsedRealtime()
+        lastCheck[id]=io.elapsed()
         checking=checking+id
         val scan=scope.launch(start=CoroutineStart.LAZY) {
             try {
-                val ok=withContext(Dispatchers.IO) {Changes.scan(app,api,token,user,db,id,rows,false,stamp)}
+                val ok=withContext(Dispatchers.IO) {checks.scan(io,token,user,db,id,rows,false,stamp)}
+                val feed = withContext(cacheWorker) { db.preferences().feed }
                 if(db===watches) {
+                    receiveFeed(db, feed)
                     watchFailures=if(ok)watchFailures-id else watchFailures+id
-                    Changes.record(app,stamp,ok && watchFailures.isEmpty(),false);reloadNews()
+                    io.record(stamp,ok && watchFailures.isEmpty())
                 }
-            }catch(e:CancellationException){throw e}catch(_:Exception){if(db===watches)watchFailures=watchFailures+id}
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (db === watches) {
+                    watchFailures += id
+                    runCatching { io.record(stamp, false) }
+                }
+            }
             finally {if(scanning[id]===coroutineContext[Job]){scanning.remove(id);checking=checking-id}}
         }
         scanning[id]=scan;scan.start()
@@ -288,18 +323,23 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
             pdf=normalized.takeIf(::pdfAddress),kind="attachment",modified=0,fileRevision=null,fileBytes=null)
     }
     private fun canRead(e:Entry)=e in catalog.entries || (e.kind=="attachment" && reading===e && attachmentParent in catalog.ids)
-    internal suspend fun <A> scoped(id:Long,fetch:(String,Long)->A):A = withContext(Dispatchers.Main.immediate) {
+    internal suspend fun <A> scoped(id: Long, kind: WatchKind? = null, fetch: (String, Long) -> A): A = withContext(io.main) {
         val epoch=generation; val token=requireNotNull(access);val user=requireNotNull(owner)
-        check(id in names && !closing)
-        val result=try { withContext(Dispatchers.IO) { runInterruptible { fetch(token,user) } } }
+        val db = requireNotNull(watches)
+        val stamp = checks.stamp
+        check(id in names && !closing && db.permits(id))
+        val result = try { withContext(Dispatchers.IO) {
+            if (kind == null) runInterruptible { fetch(token, user) }
+            else checks.fetch(io, stamp, token, db, id, kind, revalidate = kind == WatchKind.GRADE) { fetch(token, user) }
+        } }
         catch(e:MoodleException) {
-            if(epoch==generation && e.reason==MoodleException.Reason.AUTHENTICATION) fail(e)
+            if (owns(token) && user == owner && e.reason == MoodleException.Reason.AUTHENTICATION) fail(e)
             throw e
         }
-        if(epoch!=generation || user!=owner)throw CancellationException("Sessão alterada")
+        if(epoch!=generation || user!=owner || watches?.permits(id) != true)throw CancellationException("Sessão alterada")
         result
     }
-    suspend fun grades(id:Long): GradeReport = scoped(id) { token,user -> api.grades(token,id,user) }
+    suspend fun grades(id:Long): GradeReport = scoped(id, WatchKind.GRADE) { token,user -> api.grades(token,id,user) }
     suspend fun attempt(e:Entry):Attempt {
         val id=e.assignmentId ?:return Attempt()
         return scoped(requireNotNull(e.courseId)) { token,user -> api.attempt(token,id,user) }
@@ -308,7 +348,7 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
     fun preparePdf(e:Entry) {
         if(!connected || closing || e.pdf==null || e.kind !in setOf("resource","file") || e !in catalog.entries)return
         if((e.fileBytes?:0L)>PdfAhead.LIMIT)return
-        if(app.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered)return
+        if(io.app.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered)return
         ahead.start(e){ sink ->
             val shelf=documents?:return@start
             scoped(requireNotNull(e.courseId)) {token,_ ->
@@ -316,13 +356,13 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
             }
         }
     }
-    suspend fun content(e:Entry,sink:java.io.OutputStream) = withContext(Dispatchers.Main.immediate) {
+    suspend fun content(e:Entry,sink:java.io.OutputStream) = withContext(io.main) {
         val acknowledge=loadContent(e,sink)
         acknowledge()
     }
     // The reader can acknowledge the transfer immediately. An export must wait
     // for the provider, not just the private staging file. Invoke on Main only.
-    private suspend fun loadContent(e:Entry,sink:java.io.OutputStream):()->Unit = withContext(Dispatchers.Main.immediate) {
+    private suspend fun loadContent(e:Entry,sink:java.io.OutputStream):()->Unit = withContext(io.main) {
         val shelf=requireNotNull(documents)
         val epoch=generation
         // Capture the receipts before suspending. A newer version arriving during a
@@ -360,7 +400,7 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
     private var roster:Enrollment?=null
     private val cacheWorker = Dispatchers.IO.limitedParallelism(1)
     private var knownFresh by mutableStateOf<Set<Long>>(emptySet())
-    private val copiesRoot get()=File(app.noBackupFilesDir,"saved-copies-v1")
+    private val copiesRoot get()=File(io.files,"saved-copies-v1")
     private var copyStore:SavedCopyStore?=null
     private var savedCopies by mutableStateOf(SavedCopies())
     var localCopy by mutableStateOf(false);private set
@@ -370,32 +410,51 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
         val epoch=++generation
         active=true;syncing=true;refreshing=true;error=null
         access=token;loginPending=fresh;accepting=false
+        checks.attach(this)
         val account = accountGeneration
         worker=scope.launch {
             try {
-                // Validation and encrypted local recovery overlap. Never await the network to paint a known session.
-                val request=async(Dispatchers.IO) {
-                    guardedEnrollment(Dispatchers.Main.immediate, { api.enrollment(token) }) { result ->
-                        if (account == accountGeneration && access == token) {
-                            val rejected = (result.exceptionOrNull() as? Exception)?.deniesAccess() == true
-                            val actual = result.getOrNull()?.owner
-                            when (connectionDecision(epoch != generation, rejected, expectedOwner, actual)) {
-                                ConnectionDecision.REVOKE -> { logout(); notice("Acesso não confirmado. Entre novamente.") }
-                                ConnectionDecision.STOP -> throw CancellationException("Conexão interrompida")
-                                ConnectionDecision.ACCEPT -> if (actual != null) expectedOwner = actual
-                            }
+                // Race the first identity read with the encrypted cache. Both constrain
+                // this login, even if Cancel wins the race to stop the worker.
+                val disk = index ?: withContext(Dispatchers.IO) { FastIndex(File(io.cache, "courses07"), token) }.also { index = it }
+                fun inspect(actual: Long?, failure: Throwable?) {
+                    if (account != accountGeneration || access != token) throw CancellationException()
+                    val rejected = (failure as? Exception)?.deniesAccess() == true
+                    when (connectionDecision(epoch != generation, rejected, checks.owner, actual)) {
+                        ConnectionDecision.REVOKE -> { rejectAccess(); throw CancellationException() }
+                        ConnectionDecision.STOP -> {
+                            if (actual != null) checks.identify(actual)
+                            throw CancellationException()
                         }
+                        ConnectionDecision.ACCEPT -> if (actual != null) check(checks.identify(actual))
                     }
                 }
-                val disk=index ?: withContext(Dispatchers.IO) { FastIndex(File(app.cacheDir,"courses07"),token) }.also {index=it}
-                if(!fresh && owner==null) {
-                    val saved=withContext(cacheWorker) { disk.enrollment() }
-                    if(saved!=null && epoch==generation) {
-                        if (expectedOwner != null && expectedOwner != saved.owner) { logout(); return@launch }
-                        expectedOwner = saved.owner
-                        localCopy=true
-                        adopt(saved,token,epoch,false)
+                val cache = async {
+                    if (!fresh && owner == null) {
+                        withContext(NonCancellable) {
+                            val saved = withContext(cacheWorker) { io.cached(disk) }
+                            inspect(saved?.owner, null)
+                            saved
+                        }
+                    } else null
+                }
+                val request = async(Dispatchers.IO) {
+                    val user = guardedEnrollment(io.main, { api.siteUser(token) }) {
+                        inspect(it.getOrNull(), it.exceptionOrNull())
+                    }.getOrElse { return@async Result.failure<Enrollment>(it) }
+                    cache.await()
+                    ensureActive()
+                    guardedEnrollment(io.main, { api.enrollment(token, user) }) {
+                        inspect(it.getOrNull()?.owner, it.exceptionOrNull())
                     }
+                }
+                val saved = cache.await()
+                if (saved != null && epoch == generation) {
+                    localCopy = true
+                    adopt(saved, token, epoch, false)
+                } else if (owner != null && (!preferencesReady || staleRule && !editingRules && ruleDrafts.edits.isEmpty())) {
+                    loadPreferences(token, requireNotNull(owner), epoch)
+                    if (epoch == generation && preferencesReady) showPeriod(selected, epoch)
                 }
                 val enrollment=request.await().getOrThrow()
                 if(epoch!=generation)return@launch
@@ -403,7 +462,7 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
                 val previous=roster
                 accepting = true
                 if(fresh) {
-                    try { withContext(Dispatchers.IO) { store.save(token) } }
+                    try { withContext(Dispatchers.IO) { io.saveToken(token) } }
                     catch(e:CancellationException){throw e}
                     catch(_:Exception){ notice("A sessão termina ao fechar o app.") }
                 }
@@ -431,7 +490,7 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
         if(epoch!=generation)return
         val period=selected?.takeIf { it in groups } ?: defaultPeriod(groups,java.time.LocalDate.now(uspZone))
         val old=roster
-        if(documents==null) documents=FileShelf(File(app.cacheDir,"read07"),sessionKey(token,"files/${enrollment.owner}"))
+        if(documents==null) documents=FileShelf(File(io.cache,"read07"),sessionKey(token,"files/${enrollment.owner}"))
         if(old!=null) {
             val retained = enrollment.courses.mapTo(hashSetOf()) { it.id }
             allRows = allRows.filterKeys { it in retained }
@@ -444,17 +503,8 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
             if(epoch!=generation)return
             copyStore=db;savedCopies=history
         }
-        if(watches==null) {
-            val db=tracking(app,token,enrollment.owner)
-            val stored=withContext(cacheWorker) { runCatching { db.preferences() }.getOrNull() }
-            if(epoch!=generation)return
-            watches=db
-            if (stored != null) {
-                watchRules = stored.rules; updates = stored.feed; favorites = stored.favorites
-                if (!runCatching { Changes.schedule(app, watchRules) }.getOrDefault(false))
-                    notice("Não foi possível agendar a verificação dos avisos.")
-            } else notice("Não foi possível ler os salvos e as preferências das disciplinas.")
-        }
+        if (watches == null && old == null) loadPreferences(token, enrollment.owner, epoch)
+        if (epoch != generation) return
         val enrolled = enrollment.courses.mapTo(hashSetOf()) { it.id }
         retireDrafts { it.course !in enrolled }
         ruleDrafts = ruleDrafts.enrolled(enrolled)
@@ -462,6 +512,39 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
         owner=enrollment.owner;terms=groups;roster=enrollment
         if(fresh)goCourses=true
         showPeriod(period,epoch)
+    }
+    private suspend fun loadPreferences(token: String, user: Long, epoch: Long) {
+        val result = withContext(cacheWorker) {
+            runCatching { val db = io.tracking(token, user); db to io.preferences(db) }.getOrNull()
+        }
+        if (epoch != generation) return
+        if (result == null) {
+            notice("Não foi possível ler os salvos e as preferências das disciplinas.")
+            return
+        }
+        val (db, stored) = result
+        watches = db; staleRule = false
+        watchRules = stored.rules; favorites = stored.favorites
+        receiveFeed(db, stored.feed)
+        if (!runCatching { io.schedule(watchRules) }.getOrDefault(false))
+            notice("Não foi possível agendar a verificação dos avisos.")
+    }
+    fun retryPreferences() {
+        if (preferencesReady || !canRefresh) return
+        val token = access ?: return
+        val user = owner ?: return
+        val epoch = ++generation
+        syncing = true; refreshing = true
+        worker = scope.launch {
+            try {
+                loadPreferences(token, user, epoch)
+                if (epoch == generation && preferencesReady) {
+                    showPeriod(selected, epoch)
+                    refreshing = false
+                    syncCourses(epoch, token)
+                }
+            } finally { if (epoch == generation) { syncing = false; refreshing = false } }
+        }
     }
     private fun fail(e:Exception) {
         if(e.deniesAccess()) {
@@ -482,7 +565,7 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
         }
     }
     private suspend fun showPeriod(period:Period?,epoch:Long) {
-        val rows=visibleCourses(terms[period].orEmpty(),watchRules)
+        val rows = if (preferencesReady) visibleCourses(terms[period].orEmpty(),watchRules) else emptyList()
         val titles=courseTitles(rows)
         if (selected != period) {
             ahead.clear(); closeSheet(); reset()
@@ -509,7 +592,9 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
             found to StudyCatalog(found.values.flatten())
         }
         if(epoch!=generation)return
-        allRows=allRows+data.first;loaded=data.first.keys;catalog=data.second
+        val allowed = data.first.filterKeys { watches?.permits(it) == true }
+        allRows += allowed; loaded = allowed.keys
+        catalog = if (allowed.size == data.first.size) data.second else StudyCatalog(allowed.values.flatten())
     }
     private suspend fun syncCourses(epoch:Long, token:String) {
         if(epoch!=generation)return
@@ -545,11 +630,15 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
     private suspend fun publish(epoch:Long) {
         publication.lock()
         try {
-            if(epoch!=generation) return
-            val snapshot=allRows
-            val ids=names.keys.toList()
-            val result=withContext(Dispatchers.Default) { StudyCatalog(ids.flatMap { snapshot[it].orEmpty() }) }
-            if(epoch==generation) {catalog=result;loaded=ids.filterTo(mutableSetOf()) { it in snapshot }}
+            while (epoch == generation) {
+                val snapshot = allRows
+                val ids = names.keys.toList()
+                val result = withContext(Dispatchers.Default) { StudyCatalog(ids.flatMap { snapshot[it].orEmpty() }) }
+                if (epoch != generation) return
+                if (snapshot !== allRows) continue // Another course changed, possibly a denial.
+                catalog = result; loaded = ids.filterTo(mutableSetOf()) { it in snapshot }
+                return
+            }
         } finally { publication.unlock() }
     }
     private suspend fun retrieve(id:Long, epoch:Long, token:String) {
@@ -561,47 +650,47 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
         try {
             val course=courses.firstOrNull {it.id==id}?:return
             val user=owner?:return
-            val (rows,topics)=withContext(contentWorker) { runInterruptible {
-                val all=api.materials(token,id)
-                val labels=all.mapIndexedNotNull { index,section ->
-                    section.id?.let { sid -> "$id:$sid" to section.title.ifBlank { if(index==0) "Geral" else "Seção ${section.number ?: index}" } }
-                }.toMap()
-                projectCourse(id,name,all) to labels
-            } }
-            if (generation!=epoch)return
-            retireDrafts { target -> target.course == id && rows.none { row ->
-                row.kind == "assign" && row.moduleId == target.module &&
-                    (row.assignmentId == null || row.assignmentId == target.assignment)
-            } }
-            sectionNames=sectionNames+(id to topics)
+            val db = watches ?: return
+            val stamp = checks.stamp
+            val (rows, topics) = withContext(contentWorker) {
+                checks.fetch(io, stamp, token, db, id, WatchKind.MATERIAL) {
+                    val all = api.materials(token, id)
+                    val labels = all.mapIndexedNotNull { index, section ->
+                        section.id?.let { sid -> "$id:$sid" to section.title.ifBlank { if (index == 0) "Geral" else "Seção ${section.number ?: index}" } }
+                    }.toMap()
+                    projectCourse(id, name, all) to labels
+                }
+            }
+            if (generation != epoch || !db.permits(id)) return
             val disk=index
             val previous=allRows[id]
             if(previous==null || withContext(Dispatchers.Default){previous!=rows}) {
-                if(generation!=epoch)return
-                scope.launch(cacheWorker) {disk?.saveCourse(user,course,rows)}
+                if (generation != epoch || !db.permits(id)) return
+                // A filtered listing is not a receipt or a denial. Invalidate the old
+                // picker and any review; leave the local work bound to its exact target.
+                drafts.forEach { (target, session) ->
+                    if (target.course == id && rows.none { target.matches(it) }) session.suspendListing()
+                }
+                scope.launch(cacheWorker) { if (db.permits(id)) disk?.saveCourse(user,course,rows) }
                 if(reading?.let {it.courseId==id && it !in rows && rows.none { parent -> parent.id==attachmentParent }}==true)closeSheet()
                 allRows=allRows+(id to rows)
                 publish(epoch)
             }
-            if(epoch==generation){knownFresh+=id;scanCourse(id)}
+            if (epoch == generation && db.permits(id)) {
+                sectionNames += id to topics
+                knownFresh += id
+                scanCourse(id)
+            }
         } catch(e:CancellationException){throw e}
           catch(e:Exception){if(epoch==generation){
               failed=failed+id
               if(watchRules[id]?.follow?.isNotEmpty()==true) {
-                  watchFailures=watchFailures+id;Changes.record(app,Changes.stamp,false,false)
-              }
-              if(e is MoodleException && e.reason==MoodleException.Reason.AUTHENTICATION) fail(e)
-              else if(e is MoodleException && e.reason==MoodleException.Reason.PERMISSION) {
-                  retireDrafts { it.course == id }
-                  val disk=index;val user=owner
-                  if(user!=null)scope.launch(cacheWorker){disk?.forget(user,id)}
-                  if(reading?.courseId==id || reportCourse==id)closeSheet()
-                  sectionNames=sectionNames-id;allRows=allRows-id;knownFresh-=id;publish(epoch)
+                  watchFailures=watchFailures+id;io.record(checks.stamp,false)
               }
           }}
         finally { if(epoch==generation) {fetching.remove(id);if(opening==id)opening=null} }
     }
-    fun toggle(id: String) {
+    fun toggle(id: String, saved: Boolean) {
         val db = watches ?: return
         if (!connected || closing || id !in catalog.ids) return
         if (id.startsWith("summary:") && ":pos" in id) {
@@ -610,8 +699,8 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
         }
         scope.launch {
             try {
-                val saved = withContext(cacheWorker) { db.toggleFavorite(id) }
-                if (db === watches) favorites = saved
+                val result = withContext(cacheWorker) { db.setFavorite(id, saved) }
+                if (db === watches) favorites = result
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { if (db === watches) notice("Não foi possível alterar os salvos. Tente novamente.") }
         }
@@ -633,10 +722,10 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
         download=scope.launch {
             try {
                 val (receipt,acknowledge)=withContext(Dispatchers.IO) {
-                    val file=File.createTempFile("usp-", ".part",app.cacheDir)
+                    val file=File.createTempFile("usp-", ".part",io.cache)
                     try {
                         val pending=file.outputStream().use { sink -> loadContent(item,sink) }
-                        val resolver=app.contentResolver
+                        val resolver=io.app.contentResolver
                         verifiedCopy(item,file,{resolver.openOutputStream(destination,"wt")},
                             {resolver.openInputStream(destination)}) { ensureActive() } to pending
                     } finally { file.delete() }
@@ -660,46 +749,39 @@ internal class Campus(private val app:Application,private val scope:CoroutineSco
     }
     fun logout() {
         if(closing)return
-        ++accountGeneration;loginPending=false;accepting=false;expectedOwner=null
+        ++accountGeneration;loginPending=false;accepting=false
         retireDrafts { true }
         editingCourse=null;permissionRule=null;showingHidden=false;writingRule=false;ruleDrafts=RuleDrafts()
         ahead.clear();++generation;closing=true;worker?.cancel();foreground?.cancel();download?.cancel();closePortal();closeSheet()
         syncing=false;refreshing=false;terms=emptyMap();selected=null;access=null;owner=null;opening=null;goCourses=false;names=emptyMap();loaded=emptySet();failed=emptySet();fetching.clear()
         favorites=emptySet();allRows=emptyMap();catalog=StudyCatalog(emptyList());active=false;error=null;reset()
         copyStore=null;savedCopies=SavedCopies()
-        watches=null;updates=emptyList();watchRules=emptyMap();watchFailures=emptySet()
+        watches=null;staleRule=false;updates=emptyList();watchRules=emptyMap();watchFailures=emptySet()
         scanning.values.toList().forEach {it.cancel()};scanning.clear();lastCheck.clear();checking=emptySet();notificationCourse=null
-        val alertsStopped = Changes.stop(app)
+        val alertsStopped = checks.stop(io)
         val oldIndex=index;val oldFiles=documents
         index=null;documents=null;roster=null;knownFresh=emptySet();sectionNames=emptyMap();localCopy=false
         scope.launch {
             withContext(NonCancellable) {
                 val filesRemoved = withContext(Dispatchers.IO) {
                     cleanAccountData(
-                        { store.clear() },
+                        { io.clearToken() },
                         { SavedCopyStore.clear(copiesRoot) },
-                        { WatchStore.clearAll(File(app.noBackupFilesDir, "tracking08")) },
+                        { WatchStore.clearAll(File(io.files, "tracking08")) },
                         { oldIndex?.clear() }, { oldFiles?.clear() },
                         // Before adoption the account stores may not yet have a live handle.
-                        { check(File(app.cacheDir, "courses07").deleteRecursively()) },
-                        { check(File(app.cacheDir, "read07").deleteRecursively()) }
+                        { check(File(io.cache, "courses07").deleteRecursively()) },
+                        { check(File(io.cache, "read07").deleteRecursively()) }
                     )
                 }
-                val webRemoved = cleanAccountData({ WebStorage.getInstance().deleteAllData() })
                 fun finish(cookiesCleared: Boolean) {
-                    if (!alertsStopped || !filesRemoved || !webRemoved || !cookiesCleared) {
+                    if (!alertsStopped || !filesRemoved || !cookiesCleared) {
                         error = "Não foi possível limpar a sessão por completo. Apague os dados do app em Ajustes do Android."
                         notice(requireNotNull(error))
                     }
                     closing = false
                 }
-                try {
-                    val cookies = CookieManager.getInstance()
-                    // false also means there were no cookies. Verify the final state instead.
-                    cookies.removeAllCookies {
-                        finish(cleanAccountData({ cookies.flush(); check(!cookies.hasCookies()) }))
-                    }
-                } catch (_: Exception) { finish(false) }
+                io.clearWeb(::finish)
             }
         }
     }
