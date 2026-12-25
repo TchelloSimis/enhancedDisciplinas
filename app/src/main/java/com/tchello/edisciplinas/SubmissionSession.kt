@@ -5,7 +5,8 @@ import com.tchello.edisciplinas.moodle.*
 import kotlinx.coroutines.*
 
 /** Activity recreation only reattaches the controls, including the Android picker. */
-internal class SubmissionSession(private val campus: Campus, val target: SubmissionTarget, scope: CoroutineScope) {
+internal class SubmissionSession(private val campus: Campus, val target: SubmissionTarget, scope: CoroutineScope,
+                                 private val authorized: () -> Boolean) {
     private val lifetime = SupervisorJob(scope.coroutineContext[Job])
     private val work = CoroutineScope(scope.coroutineContext + lifetime)
     var state by mutableStateOf(SubmissionDraft(target))
@@ -19,7 +20,7 @@ internal class SubmissionSession(private val campus: Campus, val target: Submiss
             if (state.busy) reopen = true else refresh()
         }
     }
-    private val available get() = lifetime.isActive && campus.listed(target)
+    private val available get() = lifetime.isActive && authorized() && campus.listed(target)
     fun suspendListing() {
         remote?.cancel()
         started = false; reopen = false
@@ -89,7 +90,7 @@ internal class SubmissionSession(private val campus: Campus, val target: Submiss
                 val sending = coroutineContext.job
                 val result = campus.scoped(target.course) { token, user ->
                     check(user == target.user)
-                    campus.api.commitSubmission(token, target, before, input) { sending.isActive }
+                    campus.api.commitSubmission(token, target, before, input) { sending.isActive && authorized() }
                 }
                 if (isActive && available) state = state.completed(result)
             } catch (ex: Exception) {

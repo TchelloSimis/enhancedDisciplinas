@@ -28,7 +28,8 @@ class NativeSubmissionTest {
         override fun connect() = Unit
         override fun disconnect() { closed = true }
         override fun usingProxy() = false
-        override fun getOutputStream() = out
+        var acquired = false
+        override fun getOutputStream() = out.also { acquired = true }
         override fun getResponseCode(): Int {
             check(fixedContentLength == out.size() && !instanceFollowRedirects && !useCaches)
             if (response == "EOF") throw IOException()
@@ -128,6 +129,22 @@ class NativeSubmissionTest {
         assertThrows(IllegalArgumentException::class.java) { submissionView(t, config, draft.replace("userid\":10", "userid\":99")) }
         assertThrows(IllegalArgumentException::class.java) { submissionView(t, config, draft.replace("warnings\":[]", "warnings\":[{}]")) }
     }
+    @Test fun revocationDuringOutputStreamAcquisitionStopsUploadSaveAndFinalizationBeforeBody() {
+        fun veto(index: Int, view: SubmissionView, content: SubmissionInput, vararg replies: String) {
+            val api = client(*replies)
+            assertThrows(IllegalStateException::class.java) {
+                api.commitSubmission("dummy", t, view, content) { requests.getOrNull(index)?.acquired != true }
+            }
+            assertEquals(index + 1, requests.size)
+            val target = requests.last()
+            assertTrue(target.acquired); assertTrue(target.closed); assertEquals("", target.body)
+        }
+        veto(2, initial, input, config, fresh, receipt)
+        veto(5, initial, input, config, fresh, receipt, config, fresh, "[]")
+        veto(2, initial, SubmissionInput("Olá"), config, fresh, "[]")
+        veto(2, submissionView(t, config, draft), SubmissionInput(), config, draft, "[]")
+    }
+
     @Test fun staleBeforeOrAfterStaging() {
         assertThrows(IllegalStateException::class.java) { client(config, draft).commitSubmission("dummy", t, initial, input) }
         assertEquals(2, requests.size)

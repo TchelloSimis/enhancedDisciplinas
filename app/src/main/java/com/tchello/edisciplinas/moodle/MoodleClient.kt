@@ -104,17 +104,19 @@ class MoodleClient internal constructor(internal val open: (URL) -> HttpsURLConn
         ))
     }
 
-    internal fun rest(token: String, function: String, vararg params: Pair<String, String>): String {
+    internal fun rest(token: String, function: String, vararg params: Pair<String, String>,
+                      active: () -> Boolean = { true }): String {
         if (token.length !in 1..1024 || token.any { it !in '!'..'~' }) {
             throw MoodleException(Reason.INVALID_INPUT)
         }
         fun encode(value: String) = URLEncoder.encode(value, "UTF-8")
         val fields = listOf("wstoken" to token, "wsfunction" to function, "moodlewsrestformat" to "json", *params)
         val body = fields.joinToString("&") { (name, value) -> "${encode(name)}=${encode(value)}" }
-        return post(REST, "application/x-www-form-urlencoded", body)
+        return post(REST, "application/x-www-form-urlencoded", body, active)
     }
 
-    private fun post(endpoint: String, type: String, body: String): String = try {
+    private fun post(endpoint: String, type: String, body: String, active: () -> Boolean = { true }): String = try {
+        check(active())
         val connection = open(URL(endpoint))
         try {
             with(connection) {
@@ -129,7 +131,11 @@ class MoodleClient internal constructor(internal val open: (URL) -> HttpsURLConn
                 setRequestProperty("Cache-Control", "no-store")
                 val bytes = body.toByteArray()
                 setFixedLengthStreamingMode(bytes.size)
-                outputStream.use { it.write(bytes) }
+                check(active())
+                outputStream.use {
+                    check(active()) // Acquiring the stream can block on connection setup.
+                    it.write(bytes)
+                }
                 when (val code = responseCode) {
                     401 -> throw MoodleException(Reason.AUTHENTICATION, code)
                     403 -> throw MoodleException(Reason.PERMISSION, code)

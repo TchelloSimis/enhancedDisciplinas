@@ -44,6 +44,7 @@ internal class CourseChecks {
     private val listeners = WeakHashMap<Campus, Unit>()
     var owner: Long? = null; private set
     fun attach(campus: Campus) { listeners[campus] = Unit }
+    fun active(epoch: Long) = synchronized(fence) { epoch == stamp && !revoking }
     fun identify(actual: Long): Boolean {
         if (owner == null) owner = actual
         return owner == actual
@@ -77,18 +78,18 @@ internal class CourseChecks {
     // Run at the transport boundary; cancellation may suppress a late success but
     // must not suppress an actual revocation from the current account.
     suspend fun <T> fetch(io: CampusIo, epoch: Long, token: String, db: WatchStore, id: Long,
-                          kind: WatchKind, revalidate: Boolean = true, read: () -> T): T {
-        val revision = db.revision(id, kind)
+                          kind: WatchKind, revalidate: Boolean = true, module: Long? = null, read: () -> T): T {
+        val revision = db.revision(id, kind, module)
         val value = try { runInterruptible { read() } }
         catch (e: MoodleException) {
             if (e.deniesAccess() && epoch == stamp) {
                 if (e.reason == MoodleException.Reason.AUTHENTICATION || e.httpStatus == 401) reject(io, epoch, token)
                 else {
-                    runCatching { db.deny(id, kind) }
+                    runCatching { db.deny(id, kind, module) }
                     withContext(NonCancellable + io.main) {
                         if (epoch == stamp) {
                             runCatching { ruleChanged(io, id) }
-                            listeners.keys.toList().filter { it.owns(token) }.forEach { it.denied(id, kind) }
+                            listeners.keys.toList().filter { it.owns(token) }.forEach { it.denied(id, kind, module) }
                         }
                     }
                 }
@@ -97,7 +98,8 @@ internal class CourseChecks {
         }
         currentCoroutineContext().ensureActive()
         // A single forum page cannot revalidate all discussions in this offering.
-        check(epoch == stamp && if (revalidate) db.validate(id, kind, revision) else db.revision(id, kind) === revision)
+        check(active(epoch))
+        check(if (revalidate) db.validate(id, kind, revision, module) else db.revision(id, kind, module) == revision)
         return value
     }
 
@@ -124,9 +126,23 @@ internal class CourseChecks {
             val signals = when (kind) {
                 WatchKind.GRADE -> fetch(io, epoch, token, db, id, kind) { gradeSignals(io.api.grades(token, id, owner)) }
                 WatchKind.FORUM -> {
-                    // No forum in a partial listing means no actual forum request.
-                    if (!db.permits(id, kind) && rows.none { it.kind == "forum" }) return@withLock false
-                    fetch(io, epoch, token, db, id, kind) { io.api.discussionSignals(token, id, rows) }
+                    // Resolve once. Only a complete read of this exact module can
+                    // reopen its queue; a directory or another module is not proof.
+                    val forums = rows.filter { it.kind == "forum" && it.courseId == id }
+                    if (forums.isEmpty()) {
+                        if (!db.permits(id, kind)) return@withLock false
+                        emptyList()
+                    } else {
+                        val directory = fetch(io, epoch, token, db, id, kind, revalidate = false) {
+                            io.api.forumDirectory(token, id)
+                        }
+                        forums.flatMap { forum ->
+                            if (!current()) return@withLock false
+                            fetch(io, epoch, token, db, id, kind, module = requireNotNull(forum.moduleId)) {
+                                io.api.discussionSignals(token, id, listOf(forum), directory)
+                            }
+                        }
+                    }
                 }
                 else -> entrySignals(rows, kind, rule)
             }
@@ -135,7 +151,7 @@ internal class CourseChecks {
             db.observe(id, kind, signals, rule)
         }
         if (rule.notify.isEmpty()) return@withLock true
-        val pending = db.pending(id)
+        val pending = db.pending(id).filter { db.permits(it) }
         if (pending.isEmpty()) return@withLock true
         if (io.readToken() != token) return@withLock false
         currentCoroutineContext().ensureActive()

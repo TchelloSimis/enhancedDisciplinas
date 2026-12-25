@@ -42,7 +42,7 @@ internal fun MoodleClient.submission(token: String, target: SubmissionTarget): S
     return submissionView(target, config, status)
 }
 
-private fun MoodleClient.upload(token: String, user: Long, file: SubmissionUpload): String {
+private fun MoodleClient.upload(token: String, user: Long, file: SubmissionUpload, active: () -> Boolean): String {
     require(token.matches(Regex("[a-zA-Z0-9]{1,1024}")))
     val boundary = "Moodle-${UUID.randomUUID()}"
     val prefix = buildString {
@@ -56,6 +56,7 @@ private fun MoodleClient.upload(token: String, user: Long, file: SubmissionUploa
         append("Content-Type: application/octet-stream\r\n\r\n")
     }.toByteArray()
     val suffix = "\r\n--$boundary--\r\n".toByteArray()
+    check(active())
     val connection = open(URL("$SITE/webservice/upload.php"))
     try {
         with(connection) {
@@ -68,9 +69,13 @@ private fun MoodleClient.upload(token: String, user: Long, file: SubmissionUploa
             setRequestProperty("Cache-Control", "no-store")
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             setFixedLengthStreamingMode(prefix.size + file.bytes.size + suffix.size)
+            check(active())
             outputStream.use { out ->
+                check(active())
                 out.write(prefix)
+                check(active())
                 out.write(file.bytes)
+                check(active())
                 out.write(suffix)
             }
             check(responseCode == 200 && contentLengthLong <= 65536)
@@ -120,9 +125,10 @@ internal fun MoodleClient.commitSubmission(token: String, target: SubmissionTarg
     require(target == before.target && input.problem(before) == null)
     check(sending.add(target))
     try {
+        fun allowed() = active() && !Thread.currentThread().isInterrupted
         fun preflight() {
-            check(active() && submission(token, target) == before)
-            check(active() && !Thread.currentThread().isInterrupted)
+            check(allowed() && submission(token, target) == before)
+            check(allowed())
         }
         preflight()
         val assignment = "assignmentid" to target.assignment.toString()
@@ -138,7 +144,7 @@ internal fun MoodleClient.commitSubmission(token: String, target: SubmissionTarg
             }
             input.file?.let {
                 check(active())
-                val draft = upload(token, target.user, it)
+                val draft = upload(token, target.user, it, ::allowed)
                 params += "plugindata[files_filemanager]" to draft
                 preflight()
             }
@@ -146,13 +152,13 @@ internal fun MoodleClient.commitSubmission(token: String, target: SubmissionTarg
         val function = if (finish) "mod_assign_submit_for_grading" else "mod_assign_save_submission"
         check(active())
         val accepted = try {
-            val body = rest(token, function, *params.toTypedArray())
+            val body = rest(token, function, *params.toTypedArray(), active = ::allowed)
             (decode(body) as? JSONArray)?.length() == 0
         } catch (e: MoodleException) {
             if (e.reason == MoodleException.Reason.AUTHENTICATION) throw e
             false
         }
-        check(!Thread.currentThread().isInterrupted)
+        check(allowed())
         val after = submission(token, target)
         return SubmissionResult(after, accepted && after.matches(before, input))
     } finally { sending.remove(target) }

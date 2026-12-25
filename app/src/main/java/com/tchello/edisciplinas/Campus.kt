@@ -84,8 +84,17 @@ internal class Campus(private val io: CampusIo,private val scope:CoroutineScope,
         watches?.permits(target.course) == true && allRows[target.course].orEmpty().any { target.matches(it) }
     fun submissionSession(course: Long, module: Long, assignment: Long): SubmissionSession? {
         val target = SubmissionTarget(course, module, assignment, owner ?: return null)
-        if (!listed(target)) return null
-        return drafts.getOrPut(target) { SubmissionSession(this, target, scope) }
+        val db = watches ?: return null
+        val stamp = checks.stamp
+        val revision = db.revision(course, WatchKind.MATERIAL)
+        if (!listed(target) || !checks.active(stamp)) return null
+        return drafts.getOrPut(target) {
+            // Bind the original authorization, not the one in effect when IO resumes.
+            // No reads of UI state or waiting for Main at the write boundary.
+            SubmissionSession(this, target, scope) {
+                checks.active(stamp) && db.permits(course) && db.revision(course, WatchKind.MATERIAL) == revision
+            }
+        }
     }
     private fun releaseSubmission(entry: Entry?) {
         if (entry?.kind != "assign") return
@@ -144,9 +153,10 @@ internal class Campus(private val io: CampusIo,private val scope:CoroutineScope,
         ?: ForumReading(e.courseId, e.moduleId).also { forumRead = it }
     fun releaseDetail(e: Entry?) {
         releaseSubmission(e)
-        if (e?.kind == "forum") forumRead = null
+        if (e?.kind == "forum" && forumRead?.course == e.courseId && forumRead?.module == e.moduleId)
+            forumRead = null
     }
-    fun closeSheet() { reportCourse=null;gradeRead=null;reading=null;attachmentParent=null }
+    fun closeSheet() { reportCourse=null;gradeRead=null;reading=null;attachmentParent=null;attachmentKind=null }
     fun showGrades(id:Long) { if(connected && id in names && !closing) { if (reportCourse != id) gradeRead = null; reportCourse=id } }
     fun read(e:Entry) {
         if(connected && e.preview!=null && e.courseId in names && e in catalog.entries) reading=e
@@ -166,13 +176,22 @@ internal class Campus(private val io: CampusIo,private val scope:CoroutineScope,
     var notificationCourse by mutableStateOf<Long?>(null)
     val offerings get()=terms[selected].orEmpty()
     private fun receiveFeed(db: WatchStore, feed: List<News>) {
-        if (db === watches) updates = feed.filter { db.permits(it.courseId, it.kind) && watchRules[it.courseId]?.hidden == false }
+        if (db === watches) updates = feed.filter { db.permits(it) && watchRules[it.courseId]?.hidden == false }
     }
-    internal fun denied(id: Long, kind: WatchKind) {
+    internal fun denied(id: Long, kind: WatchKind, module: Long? = null) {
         watchFailures = watchFailures + id
-        updates = updates.filterNot { it.courseId == id && (kind == WatchKind.MATERIAL || it.kind == kind) }
+        updates = updates.filterNot { it.courseId == id && (kind == WatchKind.MATERIAL ||
+            it.kind == kind && (module == null || it.entryId == "usp:$id:$module")) }
         if (kind == WatchKind.GRADE && reportCourse == id) gradeRead = null
-        if (kind == WatchKind.FORUM && forumRead?.course == id) forumRead = null
+        if (kind == WatchKind.FORUM || kind == WatchKind.MATERIAL) {
+            val reader = forumRead
+            if (reader != null && reader.course == id && (module == null || reader.module == module)) {
+                // A reattachment before the detail closes must see the revoked reader too.
+                reader.revoke()
+            }
+            if (kind == WatchKind.FORUM && reading?.courseId == id &&
+                (module == null || reading?.moduleId == module) && attachmentKind == "forum") closeSheet()
+        }
         if (kind != WatchKind.MATERIAL) return
         if (id in names) failed += id
         retireDrafts { it.course == id }
@@ -313,30 +332,38 @@ internal class Campus(private val io: CampusIo,private val scope:CoroutineScope,
         scanning[id]=scan;scan.start()
     }
     private var attachmentParent:String?=null
+    private var attachmentKind:String?=null
     fun readAttachment(e:Entry,url:String,title:String) {
         if(e.kind !in setOf("forum","assign","page") || e !in catalog.entries || !connected || closing)return
+        if (e.kind == "forum" && forumRead?.let {
+                !it.revoked && it.course == e.courseId && it.module == e.moduleId && it.selected != null
+            } != true) return
         val normalized=url.replaceFirst("$SITE/pluginfile.php/","$SITE/webservice/pluginfile.php/")
         if(!attachmentAllowed(e.kind,normalized)){notice("Formato de anexo não suportado.");return}
         val identity=java.util.UUID.nameUUIDFromBytes(normalized.toByteArray())
         attachmentParent=e.id
+        attachmentKind=e.kind
         reading=e.copy(id="${e.id}:attachment:$identity",title=title,preview=normalized,
             pdf=normalized.takeIf(::pdfAddress),kind="attachment",modified=0,fileRevision=null,fileBytes=null)
     }
     private fun canRead(e:Entry)=e in catalog.entries || (e.kind=="attachment" && reading===e && attachmentParent in catalog.ids)
-    internal suspend fun <A> scoped(id: Long, kind: WatchKind? = null, fetch: (String, Long) -> A): A = withContext(io.main) {
+    internal suspend fun <A> scoped(id: Long, kind: WatchKind? = null, module: Long? = null,
+                                    fetch: (String, Long) -> A): A = withContext(io.main) {
         val epoch=generation; val token=requireNotNull(access);val user=requireNotNull(owner)
         val db = requireNotNull(watches)
         val stamp = checks.stamp
+        val revision = kind?.let { db.revision(id, it, module) }
         check(id in names && !closing && db.permits(id))
         val result = try { withContext(Dispatchers.IO) {
             if (kind == null) runInterruptible { fetch(token, user) }
-            else checks.fetch(io, stamp, token, db, id, kind, revalidate = kind == WatchKind.GRADE) { fetch(token, user) }
+            else checks.fetch(io, stamp, token, db, id, kind, revalidate = kind == WatchKind.GRADE, module = module) { fetch(token, user) }
         } }
         catch(e:MoodleException) {
             if (owns(token) && user == owner && e.reason == MoodleException.Reason.AUTHENTICATION) fail(e)
             throw e
         }
-        if(epoch!=generation || user!=owner || watches?.permits(id) != true)throw CancellationException("Sessão alterada")
+        if (epoch != generation || user != owner || watches?.permits(id) != true || !checks.active(stamp) ||
+            (kind != null && db.revision(id, kind, module) != revision)) throw CancellationException("Sessão alterada")
         result
     }
     suspend fun grades(id:Long): GradeReport = scoped(id, WatchKind.GRADE) { token,user -> api.grades(token,id,user) }
@@ -750,6 +777,7 @@ internal class Campus(private val io: CampusIo,private val scope:CoroutineScope,
     fun logout() {
         if(closing)return
         ++accountGeneration;loginPending=false;accepting=false
+        forumRead?.revoke(); forumRead = null
         retireDrafts { true }
         editingCourse=null;permissionRule=null;showingHidden=false;writingRule=false;ruleDrafts=RuleDrafts()
         ahead.clear();++generation;closing=true;worker?.cancel();foreground?.cancel();download?.cancel();closePortal();closeSheet()

@@ -49,6 +49,7 @@ internal class WatchStore(root: File, token: String, owner: Long) {
         private const val MAX_BYTES = 16 * 1024 * 1024
         private const val VERSION = 5
         private const val REBASE = "resume-without-backlog"
+        private const val BLOCKED_MODULE = "blocked-forum:"
         private val generations = mutableMapOf<File, Generation>()
         private val base64 = Base64.getUrlEncoder().withoutPadding()
     }
@@ -58,11 +59,13 @@ internal class WatchStore(root: File, token: String, owner: Long) {
     private val temp = File(file.path + ".tmp")
     private val generation = synchronized(generations) { generations.getOrPut(file) { Generation() } }
 
-    private data class Scope(val courseId: Long, val kind: WatchKind)
+    private data class Scope(val courseId: Long, val kind: WatchKind, val module: Long? = null)
+    private fun forumModule(id: Long, entryId: String?): Long? = entryId?.substringAfterLast(':')?.toLongOrNull()
+        ?.takeIf { it > 0 && entryId == "usp:$id:$it" }
     // MATERIAL is the whole course contents endpoint. A grade/forum refusal is narrower.
     private class Generation {
         @Volatile var denied = emptySet<Scope>()
-        val revisions = mutableMapOf<Scope, Any>()
+        @Volatile var revisions = emptyMap<Scope, Any>()
     }
     private class State(val writable: Boolean = true) {
         val denied = mutableSetOf<Scope>()
@@ -89,40 +92,60 @@ internal class WatchStore(root: File, token: String, owner: Long) {
     // the removal of the last rule. Read a single revision for the initial account projection.
     fun preferences(): Preferences = locked<Preferences?>(null) {
         requireWritable()
-        Preferences(rules, feed.filter { rules[it.courseId]?.hidden != true && permits(it.courseId, it.kind) }, favorites)
+        Preferences(rules, feed.filter { rules[it.courseId]?.hidden != true && permits(it) }, favorites)
     } ?: throw IOException("Retired watch store")
 
-    fun permits(id: Long, kind: WatchKind = WatchKind.MATERIAL): Boolean {
+    fun permits(id: Long, kind: WatchKind = WatchKind.MATERIAL, module: Long? = null): Boolean {
         val denied = generation.denied
-        return Scope(id, WatchKind.MATERIAL) !in denied && Scope(id, kind) !in denied
+        return Scope(id, WatchKind.MATERIAL) !in denied && Scope(id, kind) !in denied &&
+            (module == null || Scope(id, kind, module) !in denied)
     }
+    fun permits(item: News): Boolean = if (item.kind == WatchKind.FORUM)
+        forumModule(item.courseId, item.entryId)?.let { permits(item.courseId, item.kind, it) } == true
+    else permits(item.courseId, item.kind)
 
-    // All instances (job and UI) share the same gate for this account. Only a read
-    // started after the last refusal can reopen it. Never clear the pending queue.
-    fun revision(id: Long, kind: WatchKind) = synchronized(generations) { generation.revisions[Scope(id, kind)] }
-    fun deny(id: Long, kind: WatchKind) = synchronized(generations) {
-        val key = Scope(id, kind)
-        generation.revisions[key] = Any()
+    // Read the immutable revision map without disk I/O, including on the main thread.
+    // Revalidation opens a scope for new work, never for work admitted before refusal.
+    data class Revision(private val session: Any, private val course: Long, private val kind: WatchKind,
+                        private val module: Long?, private val courseEpoch: Any?, private val sourceEpoch: Any?,
+                        private val moduleEpoch: Any?)
+    fun revision(id: Long, kind: WatchKind, module: Long? = null): Revision {
+        val revisions = generation.revisions
+        return Revision(generation, id, kind, module, revisions[Scope(id, WatchKind.MATERIAL)],
+            revisions[Scope(id, kind)], module?.let { revisions[Scope(id, kind, it)] })
+    }
+    fun deny(id: Long, kind: WatchKind, module: Long? = null) = synchronized(generations) {
+        val key = Scope(id, kind, module)
         generation.denied = generation.denied + key // Fail closed even on a storage error.
+        generation.revisions = generation.revisions + (key to Any())
         locked(Unit) { save(this) }
     }
-    fun validate(id: Long, kind: WatchKind, revision: Any?) = synchronized(generations) {
-        val key = Scope(id, kind)
-        if (generations[file] !== generation || generation.revisions[key] !== revision) return@synchronized false
-        if (key in generation.denied) locked(Unit) {
+    fun validate(id: Long, kind: WatchKind, expected: Revision, module: Long? = null) = synchronized(generations) {
+        val source = Scope(id, kind)
+        if (generations[file] !== generation || revision(id, kind, module) != expected ||
+            (kind != WatchKind.MATERIAL && !permits(id))) return@synchronized false
+        if (kind == WatchKind.FORUM && module == null) return@synchronized false
+        val key = Scope(id, kind, module)
+        if (key in generation.denied || source in generation.denied) locked(Unit) {
             requireWritable()
+            if (kind == WatchKind.FORUM && denied.remove(source)) {
+                // A directory refusal or a legacy v5 veto has no module provenance.
+                // Keep every other saved forum suspended, even if omitted from this scan.
+                for (item in feed) if (item.courseId == id && item.kind == kind)
+                    forumModule(item.courseId, item.entryId)?.let { denied.add(Scope(id, kind, it)) }
+            }
             denied.remove(key)
             save(this)
             generation.denied = denied.toSet()
         }
-        permits(id, kind)
+        permits(id, kind, module)
     }
 
     // Check the live rule, permissions and queue together at the actual emission boundary.
     fun deliver(id: Long, rule: WatchRule, items: List<News>, post: () -> Boolean): Boolean = locked(false) {
         requireWritable()
         rules[id] == rule && !rule.hidden && items.isNotEmpty() && items.all {
-            it.courseId == id && it.kind in rule.notify && it.id in queue && permits(id, it.kind)
+            it.courseId == id && it.kind in rule.notify && it.id in queue && permits(it)
         } && post()
     }
 
@@ -192,7 +215,10 @@ internal class WatchStore(root: File, token: String, owner: Long) {
         val rule = rules[courseId] ?: return@locked emptyList()
         if (!permits(courseId, kind)) return@locked emptyList()
         if ((expected!=null && expected!=rule) || rule.hidden || kind !in rule.follow) return@locked emptyList()
-        val batch = signals.filter { it.kind == kind }.associateBy { it.key }
+        val batch = signals.filter { signal ->
+            signal.kind == kind && (kind != WatchKind.FORUM ||
+                forumModule(courseId, signal.entryId)?.let { permits(courseId, kind, it) } == true)
+        }.associateBy { it.key }
         if (signals.isNotEmpty() && batch.isEmpty()) return@locked emptyList()
         val scope = Scope(courseId, kind)
         val initial = scope !in seen
@@ -241,7 +267,7 @@ internal class WatchStore(root: File, token: String, owner: Long) {
         if (kind in rule.notify) additions else emptyList()
     }
 
-    fun feed(): List<News> = locked(emptyList()) { feed.filter { rules[it.courseId]?.hidden != true && permits(it.courseId, it.kind) } }
+    fun feed(): List<News> = locked(emptyList()) { feed.filter { rules[it.courseId]?.hidden != true && permits(it) } }
 
     fun pending(courseId:Long):List<News> = locked(emptyList()) { feed.filter { it.courseId==courseId && rules[courseId]?.hidden == false && it.id in queue && !it.read } }
     fun acknowledge(ids:Set<String>)=settle(ids,false)
@@ -249,7 +275,7 @@ internal class WatchStore(root: File, token: String, owner: Long) {
     private fun settle(ids:Set<String>,read:Boolean) = locked(Unit) {
         var changed = false
         for ((i, item) in feed.withIndex()) {
-            if (item.id !in ids || !permits(item.courseId, item.kind)) continue
+            if (item.id !in ids || !permits(item)) continue
             if(queue.remove(item.id))changed=true
             if(read && !item.read){ feed[i]=item.copy(read=true);changed=true }
         }
@@ -304,7 +330,16 @@ internal class WatchStore(root: File, token: String, owner: Long) {
                     state.favorites.add(readUTF().also { require(it.length in 1..160) })
                 }
                 if (version >= 5) repeat(readInt().also { require(it in 0..100000) }) {
-                    state.denied.add(Scope(readLong(), WatchKind.valueOf(readUTF())))
+                    val source = Scope(readLong(), WatchKind.valueOf(readUTF()))
+                    val history = state.seen[source]
+                    val modules = if (source.kind == WatchKind.FORUM)
+                        history.orEmpty().filter { it.startsWith(BLOCKED_MODULE) } else emptyList()
+                    if (modules.isEmpty()) state.denied.add(source)
+                    for (marker in modules) {
+                        val module = marker.removePrefix(BLOCKED_MODULE).toLong().also { require(it > 0) }
+                        state.denied.add(source.copy(module = module))
+                        history?.remove(marker)
+                    }
                 }
                 if (available() != 0) throw IOException("Invalid watch snapshot")
             }
@@ -344,8 +379,17 @@ internal class WatchStore(root: File, token: String, owner: Long) {
                     writeBoolean(rule.includeNewTopics)
                     writeInt(rule.knownSections.size);rule.knownSections.forEach {writeUTF(it)}
                 }
-                writeInt(state.seen.size)
-                for ((scope, history) in state.seen) {
+                // Preserve the v5 course-wide veto for older readers. Like REBASE,
+                // scoped markers live only in the encrypted history, never in titles.
+                val vetoes = state.denied.groupBy { it.copy(module = null) }
+                val histories = state.seen.toMutableMap()
+                for ((source, scopes) in vetoes) if (source.kind == WatchKind.FORUM && source !in scopes) {
+                    val history = histories[source]?.toMutableSet() ?: mutableSetOf(REBASE)
+                    scopes.mapTo(history) { BLOCKED_MODULE + requireNotNull(it.module) }
+                    histories[source] = history
+                }
+                writeInt(histories.size)
+                for ((scope, history) in histories) {
                     writeLong(scope.courseId)
                     writeUTF(scope.kind.name)
                     writeInt(history.size)
@@ -364,8 +408,8 @@ internal class WatchStore(root: File, token: String, owner: Long) {
                 }
                 writeInt(state.favorites.size)
                 state.favorites.forEach { writeUTF(it) }
-                writeInt(state.denied.size)
-                state.denied.forEach { writeLong(it.courseId); writeUTF(it.kind.name) }
+                writeInt(vetoes.size)
+                vetoes.keys.forEach { writeLong(it.courseId); writeUTF(it.kind.name) }
             }
         }
         if (buffer.size() > MAX_BYTES - 28) throw IOException("Watch snapshot full")

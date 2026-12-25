@@ -1,5 +1,6 @@
 package com.tchello.edisciplinas
 
+import androidx.compose.runtime.*
 import com.tchello.edisciplinas.moodle.*
 import java.time.Instant
 import java.time.format.DateTimeFormatter
@@ -43,9 +44,51 @@ internal fun forumWindow(previous: ForumWindow?, id: Long, append: Boolean, anch
 }
 
 internal class ForumReading(val course: Long?, val module: Long?) {
-    var result: LastRead<ForumWindow>? = null
-    var query = ""
-    var selected: ForumTopic? = null
+    var result by mutableStateOf<LastRead<ForumWindow>?>(null)
+        private set
+    var query by mutableStateOf("")
+    var selected by mutableStateOf<ForumTopic?>(null)
+        private set
+    var posts by mutableStateOf<List<ForumPost>?>(null)
+        private set
+    var revoked by mutableStateOf(false)
+        private set
+
+    fun select(next: ForumTopic?) {
+        if (revoked || next != null && result?.data?.topics?.contains(next) != true) return
+        posts = null
+        selected = next
+    }
+    suspend fun load(campus: Campus, append: Boolean, anchor: Long?) {
+        if (revoked) return
+        val prior = result?.data
+        val courseId = requireNotNull(course)
+        val moduleId = requireNotNull(module)
+        val window = campus.scoped(courseId, WatchKind.FORUM, moduleId) { token, _ ->
+            val id = if (append) requireNotNull(prior).id else campus.api.resolveForum(token, courseId, moduleId)
+            forumWindow(prior, id, append, anchor) { page -> campus.api.forumPage(token, id, page) }
+        }
+        if (!revoked) result = LastRead(window)
+    }
+    suspend fun conversation(campus: Campus) {
+        val discussion = selected ?: return
+        posts = null
+        val forumId = requireNotNull(result).data.id
+        val courseId = requireNotNull(course)
+        val rows = campus.scoped(courseId, WatchKind.FORUM, requireNotNull(module)) { token, _ ->
+            campus.api.forumPosts(token, courseId, forumId, discussion.moment.id)
+        }
+        if (!revoked && selected === discussion) posts = rows
+    }
+    fun failed(ex: Exception) {
+        result = result?.afterFailure(ex)
+        if (result == null) select(null)
+        if (ex.deniesAccess()) query = ""
+    }
+    fun revoke() {
+        revoked = true
+        selected = null; result = null; query = ""; posts = null
+    }
 }
 
 // Grade rows have no mandatory stable Moodle ID. Keep opaque list keys for the duration of

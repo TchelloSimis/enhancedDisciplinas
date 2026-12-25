@@ -19,6 +19,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
+import java.util.concurrent.ConcurrentLinkedQueue
 
 class CampusLifecycleTest {
     @get:Rule val directory = TemporaryFolder()
@@ -32,6 +34,13 @@ class CampusLifecycleTest {
     private val config = """{"warnings":[],"courses":[{"id":7,"assignments":[{"id":9,"course":7,"cmid":8,"name":"Relatório","timemodified":12,"duedate":0,"nosubmissions":0,"submissiondrafts":1,"teamsubmission":0,"requiresubmissionstatement":0,"timelimit":0,"configs":[{"subtype":"assignsubmission","plugin":"file","name":"enabled","value":"1"},{"subtype":"assignsubmission","plugin":"file","name":"maxfilesubmissions","value":"1"},{"subtype":"assignsubmission","plugin":"file","name":"maxsubmissionsizebytes","value":"1048576"},{"subtype":"assignsubmission","plugin":"file","name":"filetypeslist","value":".txt,.pdf"},{"subtype":"assignsubmission","plugin":"onlinetext","name":"enabled","value":"1"},{"subtype":"assignsubmission","plugin":"onlinetext","name":"wordlimitenabled","value":"0"}]}]}]}"""
     private val fresh = """{"warnings":[],"lastattempt":{"submissionsenabled":true,"locked":false,"graded":false,"canedit":true,"caneditowner":true,"cansubmit":false,"extensionduedate":0,"timelimit":0}}"""
 
+    private fun page(name: String) = """{"discussions":[{"discussion":1,"name":"$name","timemodified":12,"numreplies":1}]}"""
+    private fun forums(vararg modules: Int): String {
+        val rows = modules.joinToString { """{"id":$it,"name":"Fórum","modname":"forum","uservisible":1,"visibleoncoursepage":1}""" }
+        return """[{"id":1,"name":"A","modules":[$rows]}]"""
+    }
+    private val forumRule = WatchRule(follow = setOf(FORUM), notify = setOf(FORUM))
+
     private class Gate {
         val entered = CompletableDeferred<Unit>()
         private val latch = CountDownLatch(1)
@@ -42,13 +51,26 @@ class CampusLifecycleTest {
         fun release() = latch.countDown()
     }
 
+    private class HeldMain(private val main: CoroutineDispatcher) : CoroutineDispatcher() {
+        @Volatile var paused = false
+        val waiting = ConcurrentLinkedQueue<Runnable>()
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (paused) waiting.add(block) else main.dispatch(context, block)
+        }
+        fun resume() {
+            paused = false
+            while (true) (waiting.poll() ?: break).run()
+        }
+    }
+
     private class Wire(url: URL, private val respond: (String, String) -> String) : HttpsURLConnection(url) {
         val out = ByteArrayOutputStream()
         private lateinit var body: String
         override fun getOutputStream() = out
         override fun getResponseCode(): Int {
             val form = out.toString("UTF-8")
-            body = respond(form.substringAfter("wsfunction=").substringBefore('&'), form)
+            body = respond(if (url.path.endsWith("/upload.php")) "upload" else
+                form.substringAfter("wsfunction=").substringBefore('&'), form)
             if (body == "timeout") throw SocketTimeoutException()
             return body.toIntOrNull() ?: 200
         }
@@ -63,7 +85,7 @@ class CampusLifecycleTest {
 
     // Only platform boundaries are replaced: real parser, model, index, encrypted store and scanner.
     private inner class Fixture(scope: CoroutineScope) : CampusIo {
-        override val main = scope.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+        override var main = scope.coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
         override val cache = directory.newFolder()
         override val files = directory.newFolder()
         override val checks = CourseChecks()
@@ -72,9 +94,16 @@ class CampusLifecycleTest {
         @Volatile var user = 10L
         @Volatile var courses = """[{"id":7,"fullname":"Turma","shortname":"MAT"}]"""
         @Volatile var contents = catalog
+        @Volatile var otherContents = "[]"
         @Volatile var rules = config
         @Volatile var grades = """{"usergrades":[{"courseid":7,"userid":10,"gradeitems":[]}]}"""
         @Volatile var status = fresh
+        @Volatile var statusGate: Gate? = null
+        @Volatile var discussionsGate: Gate? = null
+        @Volatile var forumDirectory = """[{"course":7,"cmid":42,"id":8},{"course":7,"cmid":43,"id":42}]"""
+        @Volatile var forumA = page("A")
+        @Volatile var forumB = page("B")
+        val forumIds = CopyOnWriteArrayList<Long>()
         @Volatile var siteGate: Gate? = null
         @Volatile var cacheGate: Gate? = null
         @Volatile var contentGate: Gate? = null
@@ -90,9 +119,22 @@ class CampusLifecycleTest {
             when (method) {
                 "core_webservice_get_site_info" -> { siteGate?.hold(); """{"userid":$user}""" }
                 ENROL -> courses
-                "core_course_get_contents" -> if ("&courseid=8" in form) "[]" else contents.also { contentGate?.hold() }
+                "core_course_get_contents" -> if ("&courseid=8" in form) otherContents else contents.also { contentGate?.hold() }
                 "mod_assign_get_assignments" -> rules.also { rulesGate?.hold() }
-                "mod_assign_get_submission_status" -> status
+                "mod_assign_get_submission_status" -> status.also { statusGate?.hold() }
+                "mod_forum_get_forums_by_courses" -> forumDirectory
+                "mod_forum_get_forum_discussions" -> {
+                    val id = form.substringAfter("&forumid=").substringBefore('&').toLong()
+                    forumIds.add(id)
+                    when (id) {
+                        8L -> forumA.also { discussionsGate?.hold() }
+                        42L -> forumB
+                        else -> error("Unexpected forum")
+                    }
+                }
+                "mod_forum_get_discussion_posts" -> """{"courseid":7,"forumid":8,"posts":[{"id":701,"discussionid":1,"parentid":null,"message":"conteúdo da conversa"}]}"""
+                "upload" -> """[{"component":"user","userid":10,"filearea":"draft","filepath":"/","filename":"a.txt","filesize":3,"itemid":51}]"""
+                "mod_assign_save_submission", "mod_assign_submit_for_grading" -> "[]"
                 "gradereport_user_get_grade_items" -> grades
                 else -> error("Unexpected request")
             }
@@ -296,6 +338,188 @@ class CampusLifecycleTest {
         assertEquals(listOf(pending), posted.toList())
         contents = "401"; campus.refresh(); settle()
         assertFalse(campus.connected); assertNull(saved)
+    }
+
+    @Test fun omittedDeniedForumCannotBeReleasedByAnotherModule() = scenario {
+        val db = db()
+        db.set(7, forumRule); contents = forums(42, 43)
+        campus.restore(); settle()
+        assertEquals(listOf(8L, 42L), forumIds.toList())
+        forumA = page("notícia A"); campus.refresh(); settle()
+        val a = db.pending(7).single()
+        assertEquals("usp:7:42", a.entryId); assertEquals(listOf(a), campus.updates)
+        forumA = "403"; enabled = true
+        assertFalse(withContext(Dispatchers.IO) { checks.background(this@scenario, checks.stamp) })
+        assertTrue(campus.updates.isEmpty()); assertEquals(listOf(a), db.pending(7))
+        forumIds.clear(); contents = forums(43); forumB = page("notícia B")
+        campus.reloadNews(); campus.refresh(); settle()
+        assertEquals(listOf(42L), forumIds.toList())
+        assertEquals(listOf("notícia B"), posted.map { it.title })
+        assertEquals(posted.toList(), campus.updates); assertEquals(campus.updates, db.feed())
+        val cold = directory.newFolder()
+        val snapshot = File(files, "tracking08").listFiles()!!.single()
+        snapshot.copyTo(File(cold, snapshot.name))
+        val reopened = WatchStore(cold, token, 10)
+        assertEquals(campus.updates, reopened.preferences().feed)
+        assertFalse(reopened.validate(7, FORUM, reopened.revision(7, FORUM, 43), 42))
+        assertFalse(reopened.validate(7, FORUM, reopened.revision(8, FORUM, 42), 42))
+        assertFalse(reopened.validate(7, FORUM, WatchStore(cold, token, 11).revision(7, FORUM, 42), 42))
+        for (store in listOf(db, reopened)) {
+            assertEquals(listOf(a), store.pending(7))
+            store.markRead(setOf(a.id)); store.acknowledge(setOf(a.id))
+            assertEquals(listOf(a), store.pending(7))
+            assertFalse(store.deliver(7, forumRule, listOf(a)) { fail("A não revalidado"); true })
+        }
+        contents = forums(42); forumA = "timeout"; campus.refresh(); settle()
+        assertEquals(listOf(a), db.pending(7)); assertFalse(a in campus.updates)
+        forumA = page("notícia A"); campus.refresh(); settle()
+        assertEquals(a, posted.last()); assertEquals(2, posted.size)
+        assertTrue(db.pending(7).isEmpty()); assertTrue(a in campus.updates)
+    }
+
+    @Test fun directForumRefusalBeatsOlderScanAndDirectoryRecoveryStillNeedsEachModule() = scenario {
+        val db = db(); db.set(7, forumRule); contents = forums(42, 43)
+        campus.restore(); settle()
+        forumA = page("A2"); forumB = page("B2"); campus.refresh(); settle()
+        val a = db.pending(7).single { it.title == "A2" }
+        val b = db.pending(7).single { it.title == "B2" }
+        val entry = campus.catalog.entries.single { it.moduleId == 42L }
+        val gate = Gate(); discussionsGate = gate; enabled = true
+        coroutineScope {
+            val old = async(Dispatchers.IO) { checks.background(this@scenario, checks.stamp) }
+            try {
+                gate.entered.await(); discussionsGate = null; forumA = "403"
+                val reader = campus.forumReading(entry)
+                try { reader.load(campus, false, null); fail("Expected refusal") }
+                catch (e: MoodleException) { assertEquals(403, e.httpStatus) }
+                assertTrue(reader.revoked); assertEquals(listOf(b), campus.updates)
+            } finally { gate.release() }
+            assertFalse(old.await())
+        }
+        assertTrue(posted.isEmpty()); assertEquals(listOf(b), db.feed())
+        val directory = forumDirectory
+        forumDirectory = "403"; campus.refresh(); settle()
+        assertTrue(campus.updates.isEmpty()); assertEquals(setOf(a, b), db.pending(7).toSet())
+        forumDirectory = directory; contents = forums(43); campus.refresh(); settle()
+        assertEquals(listOf(b), posted.toList()); assertEquals(listOf(b), campus.updates)
+        assertEquals(listOf(a), db.pending(7))
+    }
+
+    @Test fun periodicRefusalRetiresOpenConversationAndAttachmentButNotOnTimeout() = scenario {
+        db().set(7, forumRule); contents = forums(42)
+        campus.restore(); settle()
+        val entry = campus.catalog.entries.single()
+        val reader = campus.forumReading(entry)
+        reader.load(campus, false, null)
+        reader.query = "A"; reader.select(requireNotNull(reader.result).data.topics.single())
+        reader.conversation(campus)
+        val posts = requireNotNull(reader.posts)
+        assertEquals("conteúdo da conversa", posts.single().message)
+        campus.readAttachment(entry, "https://edisciplinas.usp.br/pluginfile.php/70/mod_forum/attachment/701/a.pdf", "A.pdf")
+        assertNotNull(campus.reading)
+        contents = forums(43); forumB = "403"
+        assertFalse(withContext(Dispatchers.IO) { checks.background(this@scenario, checks.stamp) })
+        assertFalse(reader.revoked); assertSame(posts, reader.posts); assertNotNull(campus.reading)
+        contents = forums(42); forumA = "timeout"
+        assertFalse(withContext(Dispatchers.IO) { checks.background(this@scenario, checks.stamp) })
+        assertSame(reader, campus.forumReading(entry)); assertNotNull(reader.selected); assertNotNull(campus.reading)
+        assertFalse(reader.revoked); assertSame(posts, reader.posts)
+        forumA = "403"
+        assertFalse(withContext(Dispatchers.IO) { checks.background(this@scenario, checks.stamp) })
+        assertTrue(reader.revoked); assertNull(reader.posts)
+        assertNull(reader.selected); assertNull(reader.result); assertEquals("", reader.query)
+        assertNull(campus.reading)
+        campus.reloadNews(); campus.checkNow(true); settle()
+        assertTrue(campus.connected); assertSame(reader, campus.forumReading(entry))
+        assertNull(campus.forumReading(entry).result)
+        val before = calls.size
+        reader.load(campus, false, null); reader.conversation(campus)
+        campus.readAttachment(entry, "https://edisciplinas.usp.br/pluginfile.php/70/mod_forum/attachment/701/a.pdf", "A.pdf")
+        assertNull(campus.reading); assertEquals(before, calls.size)
+        campus.releaseDetail(entry); forumA = page("reaberto")
+        val current = campus.forumReading(entry)
+        current.load(campus, false, null)
+        assertEquals("reaberto", current.result?.data?.topics?.single()?.moment?.title)
+        assertNull(current.posts); assertNull(current.selected)
+    }
+
+    @Test fun refusalBeforeMainRetiresConfirmedTextAndFileEvenAfterCourseReopens() {
+        for (attach in listOf(false, true)) for ((statusCode, reopen) in listOf(403 to false, 403 to true, 401 to false)) scenario {
+            db().set(7, rule); campus.restore(); settle()
+            val session = requireNotNull(campus.submissionSession(7, 8, 9))
+            session.open(); await { !session.state.busy }; session.edit("trabalho")
+            if (attach) {
+                assertTrue(session.select()); session.picked { SubmissionUpload("a.txt", byteArrayOf(1, 2, 3)) }
+                await { !session.state.busy }; assertNotNull(session.state.file)
+            }
+            session.review(); val input = requireNotNull(session.state.review)
+            val gate = Gate(); statusGate = gate
+            val held = HeldMain(main); main = held
+            coroutineScope {
+                session.send(input); gate.entered.await()
+                held.paused = true; contents = statusCode.toString()
+                val db = db()
+                val refusal = async(Dispatchers.IO) {
+                    try { checks.scan(this@scenario, token, 10, db, 7, null, true, checks.stamp); fail("Expected refusal") }
+                    catch (e: MoodleException) { assertEquals(statusCode, e.httpStatus) }
+                }
+                try {
+                    await { held.waiting.isNotEmpty() }
+                    if (statusCode == 401) assertFalse(checks.active(checks.stamp)) else assertFalse(db.permits(7))
+                    assertTrue(session.state.sending)
+                    if (reopen) {
+                        contents = catalog
+                        withContext(Dispatchers.IO) {
+                            checks.fetch(this@scenario, checks.stamp, token, db, 7, MATERIAL) { api.materials(token, 7) }
+                        }
+                        assertTrue(db.permits(7))
+                    }
+                    statusGate = null; gate.release()
+                    // Both the refusal and the submission worker have returned to the held UI queue.
+                    await { held.waiting.size >= 2 }
+                    assertTrue(session.state.sending)
+                    assertTrue(calls.toString(), calls.all { "_get_" in it })
+                } finally { gate.release(); held.resume() }
+                refusal.await()
+            }
+            assertFalse(session.state.dirty || session.state.sending)
+            contents = catalog
+            if (statusCode == 401) {
+                settle(); assertFalse(campus.connected); assertNull(saved)
+                saved = token; campus.restore(); await { campus.connected }
+            } else campus.refresh()
+            settle()
+            val current = requireNotNull(campus.submissionSession(7, 8, 9))
+            current.open(); await { !current.state.busy }; current.send(input); session.send(input)
+            assertFalse(current.state.dirty || current.state.sending)
+            assertTrue(calls.toString(), calls.all { "_get_" in it })
+        }
+    }
+
+    @Test fun unrelatedCourseOrGradeRefusalDoesNotCancelAValidSubmission() = scenario {
+        campus.restore(); settle()
+        val session = requireNotNull(campus.submissionSession(7, 8, 9))
+        session.open(); await { !session.state.busy }; session.edit("texto")
+        assertTrue(session.select()); session.picked { SubmissionUpload("a.txt", byteArrayOf(1, 2, 3)) }
+        await { !session.state.busy }; session.review()
+        val gate = Gate(); statusGate = gate
+        try {
+            session.send(requireNotNull(session.state.review)); gate.entered.await()
+            grades = "403"; otherContents = "403"
+            try { campus.grades(7); fail("Expected refusal") }
+            catch (e: MoodleException) { assertEquals(403, e.httpStatus) }
+            try {
+                withContext(Dispatchers.IO) {
+                    checks.fetch(this@scenario, checks.stamp, token, db(), 8, MATERIAL) { api.materials(token, 8) }
+                }
+                fail("Expected refusal")
+            } catch (e: MoodleException) { assertEquals(403, e.httpStatus) }
+            assertFalse(db().permits(8)); assertTrue(db().permits(7))
+        } finally { statusGate = null; gate.release() }
+        await { !session.state.busy }
+        assertEquals(listOf("upload", "mod_assign_save_submission"), calls.filterNot { "_get_" in it })
+        // A fresh but unchanged status is not a remote receipt.
+        assertTrue(session.state.checkAgain && session.state.dirty)
     }
 
     @Test fun cachedDraftSurvivesOmissionWithPickerAndRejectsAnotherAssignmentAndRevocation() = scenario {

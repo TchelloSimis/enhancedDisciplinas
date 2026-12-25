@@ -33,10 +33,11 @@ internal fun gradeSignals(report:GradeReport):List<Signal> {
         Signal(WatchKind.GRADE,fingerprint(row.name,row.courseTotal,index),row.name,fingerprint(row.grade))
     }
 }
-internal fun MoodleClient.discussionSignals(token:String,courseId:Long,rows:List<Entry>):List<Signal> {
+internal fun MoodleClient.discussionSignals(token:String,courseId:Long,rows:List<Entry>,
+                                             resolved: Map<Long, Long>? = null):List<Signal> {
     val forums=rows.filter {it.kind=="forum" && it.courseId==courseId}
     if(forums.isEmpty())return emptyList()
-    val directory=forumDirectory(token,courseId)
+    val directory=resolved ?: forumDirectory(token,courseId)
     return forums.flatMap { forum ->
         val module=checkNotNull(forum.moduleId)
         momentsFor(token,directory.getValue(module)).map { topic ->
