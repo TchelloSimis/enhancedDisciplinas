@@ -10,8 +10,8 @@ android {
         applicationId = "com.tchello.edisciplinas"
         minSdk = 31
         targetSdk = 36
-        versionCode = 16
-        versionName = "1.0.0-beta.3"
+        versionCode = 17
+        versionName = "1.0.0-beta.4"
     }
     buildFeatures { compose = true }
     compileOptions {
