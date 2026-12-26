@@ -56,6 +56,11 @@ internal val WatchKind.label get()=when(this) {
         color = if (campus.ruleDrafts.receipt == (id to false)) c.error else c.onSurfaceVariant)
 }
 
+@Composable internal fun MaterialAlertWarning() {
+    Text("Nomes de arquivos podem aparecer na tela bloqueada, conforme os ajustes do Android.",
+        style = type.bodySmall, color = c.onSurfaceVariant)
+}
+
 // Hosted above the lazy list: rotation or a relayout of the course cards cannot orphan a save.
 @Composable internal fun FollowEditor(campus: Campus, id: Long) {
     val context = LocalContext.current
@@ -108,6 +113,8 @@ internal val WatchKind.label get()=when(this) {
             }
             if (kind == WatchKind.MATERIAL && on && !waiting) TopicPicker(topics, edit, ::change)
         }
+        if (WatchKind.MATERIAL in edit.alerts &&
+            (WatchKind.MATERIAL !in rule.notify || !Changes.enabled(context))) MaterialAlertWarning()
         if (edit.alerts.isNotEmpty() && !Changes.enabled(context))
             Text("Notificações bloqueadas pelo Android. O acompanhamento em Hoje continua.", style = type.bodyMedium, color = c.error)
         Button({
@@ -193,7 +200,7 @@ internal fun WatchEdit.topicLabel(labels: Map<String, String>): String {
         Text(if (edit.auto) "Atualize a disciplina para incluir novos tópicos." else "Selecione pelo menos um tópico.",
             style = type.bodySmall, color = c.error)
     }
-    if (missing.isNotEmpty()) Text("Há tópicos indisponíveis.", style = type.bodySmall, color = c.error)
+    if (!choosing && missing.isNotEmpty()) Text("Há tópicos indisponíveis.", style = type.bodySmall, color = c.error)
 }
 
 @Composable internal fun HiddenCourses(campus: Campus) {

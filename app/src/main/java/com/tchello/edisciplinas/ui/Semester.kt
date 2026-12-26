@@ -92,7 +92,10 @@ import androidx.compose.ui.text.style.TextOverflow
                     pair.forEach { row ->
                         val entries=groups[row.id].orEmpty()
                         val code=row.badge();val name=row.displayTitle()
-                        val label=if(repeated.getValue(code to name)>1) "${row.code.ifBlank { code }} · ${row.id}" else code
+                        val label = if (repeated.getValue(code to name) > 1) {
+                            listOfNotNull(row.code.ifBlank { code }.takeUnless { it.isBlank() || it == name },
+                                row.id.toString()).joinToString(" · ")
+                        } else code
                         val next=campus.catalog.nextFor(campus.names.getValue(row.id),m.now)
                         val bits=remember(entries) {
                             val tasks=entries.count { it.kind=="assign" }
@@ -116,7 +119,8 @@ import androidx.compose.ui.text.style.TextOverflow
                             modifier=Modifier.weight(1f).fillMaxHeight(),shape=RoundedCornerShape(corner),color=bg,contentColor=ink,interactionSource=interactions) {
                             Column(Modifier.fillMaxWidth().heightIn(min=if(cols==2)174.dp else 124.dp).padding(18.dp)) {
                                 Row(verticalAlignment=Alignment.CenterVertically) {
-                                    Text(label,Modifier.weight(1f),style=type.labelLarge,fontWeight=SemiBold)
+                                    if (label.isBlank() || label == name) Spacer(Modifier.weight(1f))
+                                    else Text(label,Modifier.weight(1f),style=type.labelLarge,fontWeight=SemiBold)
                                     FollowButton(campus,row)
                                 }
                                 Spacer(Modifier.height(4.dp))
@@ -193,7 +197,11 @@ import androidx.compose.ui.text.style.TextOverflow
         item {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 IconButton({if(tasksOnly)tasksOnly=false else m.course=null}) {Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Voltar")}
-                Text(listOfNotNull(campus.courseOptions[subject.id],campus.selected?.label).joinToString(" · "),Modifier.weight(1f),style=type.titleMedium,color=c.primary)
+                val name = subject.displayTitle()
+                val code = subject.badge().takeUnless { it.isBlank() || it == name }
+                val fullName = listOfNotNull(code, name).joinToString(" · ")
+                val id = subject.id.toString().takeIf { campus.names[subject.id] == "$fullName · $it" }
+                Text(listOfNotNull(code, id, campus.selected?.label).joinToString(" · "),Modifier.weight(1f),style=type.titleMedium,color=c.primary)
                 FollowButton(campus,subject)
             }
             Text(subject.displayTitle(),Modifier.padding(start=6.dp,top=10.dp,bottom=22.dp).semantics { heading() },style=type.headlineLarge,fontWeight=SemiBold)
@@ -238,7 +246,15 @@ import androidx.compose.ui.text.style.TextOverflow
                             TextButton({m.detail=e}) { Text("Ver texto completo") }
                         }
                     } else Box(Modifier.padding(start=(e.indent.coerceIn(0,2)*12).dp)) {
-                        StudyRow(e,m,if(e.date!=null) e.whenLabel() else if(e.isPhoto()) "Imagem" else if(e.kind=="file") "${if(e.pdf!=null) "PDF" else "Arquivo"} · ${e.text}" else if(e.pdf!=null) "PDF" else kindName(e.kind.orEmpty()))
+                        val format = when {
+                            e.date != null -> e.whenLabel()
+                            e.isPhoto() -> "Imagem"
+                            e.pdf != null -> "PDF"
+                            else -> kindName(e.kind.orEmpty())
+                        }
+                        val parent = e.text.takeIf { e.kind == "file" && !e.isPhoto() && it.isNotBlank() &&
+                            it != e.title && it != e.section && it != format }
+                        StudyRow(e, m, listOfNotNull(format, parent).joinToString(" · "))
                     }
                 }
                 item { Spacer(Modifier.height(12.dp)) }

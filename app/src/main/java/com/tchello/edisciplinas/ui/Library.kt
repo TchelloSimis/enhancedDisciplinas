@@ -55,7 +55,7 @@ import kotlinx.coroutines.*
         item { Header(name, back = { m.course = null }) }
         sections.forEach { (section, contents) ->
             item { Subhead(section) }
-            items(contents) { entry -> StudyRow(entry, m, if (entry.date != null) entry.whenLabel() else entry.kind?.let(::kindName) ?: "Material") }
+            items(contents) { entry -> StudyRow(entry, m, if (entry.date != null) entry.whenLabel() else entry.kind?.let(::kindName).orEmpty()) }
         }
     }
 }
@@ -110,7 +110,6 @@ private val options = listOf(Shelf.ALL, Shelf.SAVED)
                 savedOnly -> "Nenhum item salvo"
                 else -> "Nenhum item"
             },Modifier.padding(top=20.dp),style=type.bodyLarge,color=c.onSurfaceVariant)
-            if(query.isNotEmpty())TextButton({m.query=""}){Text("Limpar busca")}
         }
         groups.orEmpty().forEach { group ->
             val show=group.key !in folded
@@ -182,18 +181,24 @@ private val options = listOf(Shelf.ALL, Shelf.SAVED)
     Column(Modifier.widthIn(max = 700.dp).fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ if(backDispatcher!=null)backDispatcher.onBackPressed() else m.detail=null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Voltar") }
-            Text(if (demo) "Exemplo" else e.section, Modifier.weight(1f), style = type.labelLarge, color = c.onSurfaceVariant)
+            val section = if (demo) "Exemplo" else e.section.takeUnless { it == e.title || it == e.course }
+            if (section.isNullOrBlank()) Spacer(Modifier.weight(1f))
+            else Text(section, Modifier.weight(1f), style = type.labelLarge, color = c.onSurfaceVariant)
             IconToggleButton(saved, { m.star(e.id, it) }, enabled = !m.campus.active || m.campus.preferencesReady) { Icon(if (saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,if (saved) "Remover dos salvos" else "Salvar") }
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp,vertical = 20.dp)) {
-            Text(e.title, style = type.headlineLarge, fontWeight = SemiBold)
+            val repeatedCaption = e.kind == "file" && e.text == e.title
+            if (repeatedCaption) androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(e.title, style = type.headlineLarge, fontWeight = SemiBold)
+            } else Text(e.title, style = type.headlineLarge, fontWeight = SemiBold)
             Text(e.course, Modifier.padding(top = 12.dp), style = type.titleMedium, color = c.primary)
             if (demo) Text(e.section, style = type.bodyMedium, color = c.onSurfaceVariant)
             val copyLabel=m.campus.savedCopyLabel(e)
             if(copyLabel!=null) CopyStatus(copyLabel)
-            if (e.preview!=null && (e.fileBytes!=null || e.id in m.campus.updatedFiles)) {
+            val newVersion = copyLabel == null && e.id in m.campus.updatedFiles
+            if (e.preview!=null && (e.fileBytes!=null || newVersion)) {
                 Row(Modifier.padding(top=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    if(copyLabel==null && e.id in m.campus.updatedFiles) Text("Nova versão",style=type.labelLarge,color=c.primary,fontWeight=SemiBold)
+                    if(newVersion) Text("Nova versão",style=type.labelLarge,color=c.primary,fontWeight=SemiBold)
                     val context=androidx.compose.ui.platform.LocalContext.current
                     e.fileBytes?.let { Text(android.text.format.Formatter.formatShortFileSize(context,it),style=type.bodyMedium,color=c.onSurfaceVariant) }
                 }
@@ -202,7 +207,7 @@ private val options = listOf(Shelf.ALL, Shelf.SAVED)
                 modifier = Modifier.padding(top = 16.dp, bottom = 12.dp), style = type.titleMedium)
             if(m.campus.active && (e.preview!=null || e.kind=="assign")) MaterialActions(m,e)
             if(e.kind=="assign" && e.text.isNotBlank())Subhead("Enunciado")
-            if (e.text.isNotBlank()) androidx.compose.foundation.text.selection.SelectionContainer {
+            if (e.text.isNotBlank() && !repeatedCaption) androidx.compose.foundation.text.selection.SelectionContainer {
                 Text(e.text, Modifier.padding(top = 28.dp),style = type.bodyLarge)
             }
             if(m.campus.active && e.preview==null && e.kind!="assign") MaterialActions(m,e)

@@ -26,6 +26,9 @@ import com.tchello.edisciplinas.*
 ) {
     val state = campus.ruleDrafts
     val drafts = state.edits
+    val receipt = state.receipt
+    val receiptInRow = receipt != null && receipt.second && courses.any { it.id == receipt.first } &&
+        campus.watchRules[receipt.first]?.let { !it.hidden && it.notify.isNotEmpty() } == true
     val pending = state.pending
     var discard by remember { mutableStateOf(false) }
     fun leave() {
@@ -50,9 +53,8 @@ import com.tchello.edisciplinas.*
         val closeFocus = remember { FocusRequester() }
         val list = rememberLazyListState()
         LaunchedEffect(Unit) { if (state.canClose) closeFocus.requestFocus() }
-        LaunchedEffect(state.receipt) {
-            val receipt = state.receipt ?: return@LaunchedEffect
-            if (receipt.second && courses.none { it.id == receipt.first }) list.scrollToItem(0)
+        LaunchedEffect(receipt, receiptInRow) {
+            if (receipt?.second == true && !receiptInRow) list.scrollToItem(0)
         }
         Surface(Modifier.fillMaxSize(), color = c.surface) {
             Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
@@ -64,8 +66,8 @@ import com.tchello.edisciplinas.*
                     }
                     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (state.receipt != null) item(key = "receipt") {
-                            val (id, ok) = state.receipt
+                        if (receipt != null && !receiptInRow) item(key = "receipt") {
+                            val (id, ok) = receipt
                             val course = campus.terms.values.flatten().firstOrNull { it.id == id }
                             val label = course?.let { courseTitles(campus.terms[periodOf(it)].orEmpty())[id] } ?: "Disciplina $id"
                             Text(if (ok) "Preferências salvas: $label" else "Falha ao salvar: $label. Tente novamente.",
@@ -138,6 +140,7 @@ import com.tchello.edisciplinas.*
                         if (on && kind == WatchKind.MATERIAL) TopicPicker(topics, edit, onEdit)
                     }
                     if (dirty) {
+                        if (WatchKind.MATERIAL in edit.alerts && WatchKind.MATERIAL !in rule.notify) MaterialAlertWarning()
                         RuleProgress(campus, course.id)
                         FilledTonalButton({ if (next != null) onSave(next) },
                             Modifier.fillMaxWidth().padding(horizontal = 10.dp),

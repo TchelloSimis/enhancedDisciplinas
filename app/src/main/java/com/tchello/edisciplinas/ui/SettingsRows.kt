@@ -8,7 +8,7 @@ internal enum class Setting(val group: String, val sheet: Boolean = false) {
     PORTAL("Conta USP e avisos"), EXIT("Conta USP e avisos"),
     IMPORT("Modo local e calendário"), EXPORT("Modo local e calendário"), REMOVE("Modo local e calendário"),
     LOGIN("Moodle USP"), PUBLIC_PORTAL("Moodle USP"), CHECK("Moodle USP"), RETURN("Moodle USP"), CLEAR("Moodle USP"),
-    PRIVACY("Aplicativo", true), UPDATES("Aplicativo", true)
+    UPDATES("Aplicativo", true)
 }
 
 internal data class SettingRow(val id: Setting, val top: Int, val bottom: Int)
@@ -21,7 +21,7 @@ internal fun settingsRows(connected: Boolean, calendar: Boolean): List<SettingRo
             if (calendar) add(REMOVE)
             addAll(listOf(LOGIN, PUBLIC_PORTAL, CHECK, RETURN, CLEAR))
         }
-        add(PRIVACY); add(UPDATES)
+        add(UPDATES)
     }
     return ids.mapIndexed { i, id -> SettingRow(id,
         if (id.group == ids.getOrNull(i - 1)?.group) 4 else 20,

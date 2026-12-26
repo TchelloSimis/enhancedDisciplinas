@@ -64,7 +64,6 @@ import com.tchello.edisciplinas.ui.Setting.*
         START -> StartSheet(m, ::close)
         NOTICES -> if (campus.connected && campus.preferencesReady) NotificationCenter(campus, alerts, health, ::close)
         UPDATES -> CampusSheet("Atualizações", ::close) { UpdateSection() }
-        PRIVACY -> CampusSheet("Privacidade", ::close) { Privacy() }
         else -> Unit
     }
     if ((pending == EXIT && campus.connected) || (pending == CLEAR && !campus.active)) ExitConfirmation(m) { pending = null }
@@ -150,7 +149,6 @@ import com.tchello.edisciplinas.ui.Setting.*
                     REMOVE -> Action(base, "Apagar agenda local", enabled = !m.busy, danger = true) { pending = REMOVE }
                     CHECK -> Action(base, if (m.checking) "Consultando…" else "Verificar conexão", enabled = !m.checking,
                         status = m.status, click = m::checkUsp)
-                    PRIVACY -> SettingEntry(base, "Privacidade", open = open)
                     UPDATES -> SettingEntry(base, "Atualizações", info.display.summary, open = open)
                 }
             }
@@ -191,7 +189,7 @@ import com.tchello.edisciplinas.ui.Setting.*
     }
 }
 
-@Composable private fun SettingEntry(modifier: Modifier, label: String, value: String = "", warning: String? = null, open: () -> Unit) {
+@Composable private fun SettingEntry(modifier: Modifier, label: String, value: String, warning: String? = null, open: () -> Unit) {
     val measure = rememberTextMeasurer()
     val name = type.bodyLarge.copy(fontWeight = FontWeight(550))
     val detail = type.bodyMedium.copy(fontSize = 15.sp)
@@ -250,18 +248,5 @@ import com.tchello.edisciplinas.ui.Setting.*
                 }
             }
         }
-        Text("A última aba de estudo pode ser Hoje, Disciplinas ou Biblioteca. A Biblioteca abre em Tudo.",
-            style = type.bodyMedium, color = c.onSurfaceVariant)
     }
-}
-
-@Composable private fun Privacy() {
-    Text("Conta USP", style = type.titleMedium, modifier = Modifier.semantics { heading() })
-    Text("Você entra na página da USP. O app guarda o acesso protegido no aparelho, não a senha. Ao confirmar uma entrega, o texto e o arquivo escolhidos vão para o Moodle.")
-    Text("Avisos", style = type.titleMedium, modifier = Modifier.semantics { heading() })
-    Text("O app pode consultar novidades em segundo plano. Os avisos podem mostrar títulos de materiais. Confira a tela bloqueada nas configurações do Android.")
-    Text("Neste aparelho", style = type.titleMedium, modifier = Modifier.semantics { heading() })
-    Text("Sair remove o acesso salvo, cookies, dados de leitura, marcadores e avisos da conta. Não revoga o acesso na USP. A agenda importada é apagada separadamente no modo local. Cópias exportadas ficam no destino que você escolheu.")
-    Text("Atualizações", style = type.titleMedium, modifier = Modifier.semantics { heading() })
-    Text("A consulta pública ao GitHub informa seu endereço IP, mas não envia dados acadêmicos nem a sessão USP. Você pode desativar a busca automática em Atualizações.")
 }

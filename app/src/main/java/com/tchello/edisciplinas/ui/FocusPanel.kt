@@ -48,6 +48,10 @@ import com.tchello.edisciplinas.*
             }
         }
         if(rows.isEmpty()) Text("Sem outros materiais",style=type.bodyMedium,color=c.onSurfaceVariant)
-        rows.forEach {e->key(e.id) {StudyRow(e,m,"${labels[e.courseId] ?: e.course} · ${e.section}")}}
+        rows.forEach { e -> key(e.id) {
+            val subject = labels[e.courseId] ?: e.course
+            val section = e.section.takeUnless { it.isBlank() || it == subject || it == e.title }
+            StudyRow(e, m, listOfNotNull(subject, section).joinToString(" · "))
+        } }
     }
 }
