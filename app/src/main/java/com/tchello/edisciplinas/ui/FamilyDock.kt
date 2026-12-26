@@ -15,21 +15,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.LibraryBooks
-import androidx.compose.material.icons.rounded.School
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Today
 import androidx.compose.foundation.Canvas
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.CoroutineStart
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -42,12 +45,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -61,36 +62,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import suite.updates.UpdateDot
 
-private enum class DockPage(val title: String, val icon: ImageVector) {
-    Today("Hoje", Icons.Rounded.Today),
-    Courses("Disciplinas", Icons.Rounded.School),
-    Library("Biblioteca", Icons.AutoMirrored.Rounded.LibraryBooks),
-    Settings("Ajustes", Icons.Rounded.Settings),
+private enum class DockPage(val title: String, val slot: Int) {
+    Today("Hoje", 0), Courses("Disciplinas", 1), Library("Biblioteca", 2), Settings("Ajustes", 3),
 }
 
 internal val pageSpring = spring<Float>(dampingRatio = .88f, stiffness = 455f)
 
 /** One controller for the rail, compact dock, Back, links and physical shelf pages. */
 internal class StudyPager(val pager: PagerState, private val scope: CoroutineScope) {
-    private val arrivals = DockArrivals(pager.settledPage)
+    private val arrivals = DockArrivals(pager.settledPage, ::play)
     var confirmed by mutableIntStateOf(pager.settledPage)
         private set
     val reduced get() = scope.coroutineContext[MotionDurationScale]?.scaleFactor == 0f
-    val motions = DockPage.entries.map { page ->
-        val part = when (page) {
-            DockPage.Today -> DockPart.Day
-            DockPage.Courses -> DockPart.Tassel
-            DockPage.Library -> DockPart.Lines
-            DockPage.Settings -> DockPart.Tooth
-        }
-        DockMotion(page.icon, part)
-    }
+    val glyphs = DockPage.entries.map { FamilyGlyph(it.slot) }
+    private var motion by mutableStateOf(DockMotion())
     private var playing by mutableIntStateOf(-1)
     private var cycle: Job? = null
     private var travel: Job? = null
     private var destination: Int? = null
 
-    fun phase(index: Int) = if (index == playing && !reduced) motions[index].phase else 0f
+    fun phase(index: Int) = if (index == playing && !reduced) motion.phase else 0f
 
     fun silence() {
         playing = -1
@@ -101,15 +92,20 @@ internal class StudyPager(val pager: PagerState, private val scope: CoroutineSco
         if (!shouldPlay(index, playing, cycle?.isActive == true, reduced)) return
         silence()
         playing = index
-        cycle = scope.launch { motions[index].play() }
+        // A rapid A→B→A must not inherit A's cancelling animator or its last frame.
+        val next = DockMotion()
+        motion = next
+        cycle = scope.launch(start = CoroutineStart.UNDISPATCHED) { next.play(glyphs[index]) }
     }
 
-    fun move(page: Int, retap: Boolean = false) {
+    fun move(page: Int, fromDock: Boolean = false) {
         if (travel?.isActive == true && destination == page) return
-        val index = arrivals.tap(page)
-        if (index != arrivals.selected || retap) play(index)
-        else if (playing != arrivals.selected) silence()
-        if (!pager.isScrollInProgress && page == confirmed && travel?.isActive != true) return
+        val index = arrivals.tap(page, fromDock)
+        if (!fromDock && playing != index) silence()
+        if (atRest() && page == confirmed && travel?.isActive != true) {
+            observe(page, true)
+            return
+        }
         travel?.cancel()
         destination = page
         travel = scope.launch {
@@ -123,7 +119,7 @@ internal class StudyPager(val pager: PagerState, private val scope: CoroutineSco
     }
 
     fun interrupted() {
-        if (playing != arrivals.selected) silence()
+        silence()
         arrivals.beginDrag()
     }
 
@@ -133,12 +129,13 @@ internal class StudyPager(val pager: PagerState, private val scope: CoroutineSco
     }
 
     // A residual fraction of one pixel is not a second drag. Foundation owns settledPage.
-    fun atRest() = !pager.isScrollInProgress
+    fun atRest() = !pager.isScrollInProgress &&
+        abs(pager.currentPageOffsetFraction) * (pager.layoutInfo.pageSize + pager.layoutInfo.pageSpacing) <= 1f
 
     suspend fun jump(page: Int) {
         travel?.cancel()
         silence()
-        arrivals.tap(page)
+        arrivals.tap(page, fromDock = false)
         pager.scrollToPage(page)
     }
 
@@ -149,8 +146,8 @@ internal class StudyPager(val pager: PagerState, private val scope: CoroutineSco
     }
 
     fun observe(page: Int, idle: Boolean) {
-        arrivals.frame(page, idle)?.let(::play)
-        if (idle && arrivals.confirmed == page) {
+        arrivals.frame(page, idle)
+        if (confirmed != arrivals.confirmed) {
             confirmed = arrivals.confirmed
             if (playing != arrivals.selected) silence()
         }
@@ -202,35 +199,50 @@ internal fun FamilyDock(navigation: StudyPager, onTab: (Int) -> Unit, modifier: 
     fun position() = dockPosition(pager.currentPage + pager.currentPageOffsetFraction)
     val active = dockIndex(navigation.confirmed)
     Surface(
-        modifier = if (rail) modifier.width(68.dp).height(286.dp)
-            else modifier.widthIn(max = 286.dp).fillMaxWidth().height(68.dp),
+        modifier = if (rail) modifier.width(dockThicknessDp.dp).height(286.dp)
+            else modifier.widthIn(max = 286.dp).fillMaxWidth().height(dockThicknessDp.dp),
         shape = CircleShape,
         color = if (dark) colors.surfaceContainerHigh else colors.surfaceContainer,
         shadowElevation = 0.dp,
     ) {
-        val inset = if (rail) Modifier.padding(vertical = 7.dp) else Modifier.padding(horizontal = 7.dp)
-        BoxWithConstraints(inset.selectableGroup(), contentAlignment = if (rail) Alignment.TopCenter else Alignment.CenterStart) {
-            val slot = (if (rail) maxHeight else maxWidth) / DockPage.entries.size
+        BoxWithConstraints(Modifier.selectableGroup(), contentAlignment = if (rail) Alignment.TopCenter else Alignment.CenterStart) {
+            val length = if (rail) maxHeight else maxWidth
+            val inset = dockInsetDp(length.value).dp
+            val slot = (length - inset * 2) / DockPage.entries.size
             val diameter = minOf(51.dp, slot)
             fun displacement(px: Int) = if (rail) IntOffset(0, px) else IntOffset(px, 0)
             Box(Modifier.offset {
-                displacement((slot * (position() + .5f) - diameter / 2).roundToPx())
+                displacement((inset + slot * (position() + .5f) - diameter / 2).roundToPx())
             }.size(diameter).background(disc, CircleShape))
             DockPage.entries.forEachIndexed { index, page ->
                 fun weight() = (1f - abs(index - position())).coerceIn(0f, 1f)
                 val cell = if (rail) Modifier.size(54.dp, slot) else Modifier.size(slot, 54.dp)
                 val interactions = remember { MutableInteractionSource() }
-                val pressed by interactions.collectIsPressedAsState()
+                val keyPressed by interactions.collectIsPressedAsState()
+                var down by remember { mutableStateOf(false) }
+                val pressed = down || (keyboard && keyPressed)
                 val focused by interactions.collectIsFocusedAsState()
                 Box(
-                    modifier = cell.offset { displacement((slot * index).roundToPx()) }
-                        .drawBehind {
-                            if (keyboard && focused) {
-                                val y = center.y + 18.dp.toPx()
-                                val half = 9.dp.toPx()
-                                drawLine(colors.onSurface, Offset(center.x - half, y),
-                                    Offset(center.x + half, y), strokeWidth = 3.dp.toPx())
+                    modifier = cell.offset { displacement((inset + slot * index).roundToPx()) }
+                        // Observe DOWN before selectable; never consume the pager's gestures.
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val first = awaitFirstDown(false, PointerEventPass.Initial)
+                                down = true
+                                try {
+                                    while (true) {
+                                        val change = awaitPointerEvent(PointerEventPass.Initial).changes
+                                            .firstOrNull { it.id == first.id } ?: break
+                                        if (!change.pressed || change.isConsumed ||
+                                            change.position.x !in 0f..size.width.toFloat() ||
+                                            change.position.y !in 0f..size.height.toFloat()) break
+                                    }
+                                } finally { down = false }
                             }
+                        }
+                        .drawBehind {
+                            if (keyboard && focused) drawCircle(colors.onSurface,
+                                radius = size.minDimension / 2 - 2.dp.toPx(), style = Stroke(2.dp.toPx()))
                         }
                         .selectable(
                             selected = active == index,
@@ -244,7 +256,6 @@ internal fun FamilyDock(navigation: StudyPager, onTab: (Int) -> Unit, modifier: 
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val painter = rememberVectorPainter(page.icon)
                     val pressure by animateFloatAsState(
                         if (pressed && !reduced) .935f else 1f,
                         spring(dampingRatio = .86f, stiffness = 1050f), label = "Pressão · ${page.title}"
@@ -261,12 +272,9 @@ internal fun FamilyDock(navigation: StudyPager, onTab: (Int) -> Unit, modifier: 
                             },
                         ) {
                             val tint = lerp(colors.primary, colors.onSurface, weight())
-                            val motion = navigation.motions[index]
-                            val phase = navigation.phase(index)
-                            if (phase <= 0f || phase >= 1f) {
-                                with(painter) { draw(size, colorFilter = ColorFilter.tint(tint)) }
-                            } else {
-                                motion.draw(this, tint, phase)
+                            drawIntoCanvas { canvas ->
+                                navigation.glyphs[index].draw(canvas.nativeCanvas, size.minDimension,
+                                    tint.toArgb(), navigation.phase(index), layoutDirection == LayoutDirection.Rtl)
                             }
                         }
                         if (page == DockPage.Settings) UpdateDot(Modifier.align(Alignment.TopEnd))

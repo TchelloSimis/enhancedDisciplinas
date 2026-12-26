@@ -101,7 +101,7 @@ private val options = listOf(Shelf.ALL, Shelf.SAVED)
     var previous by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(query) }
     LaunchedEffect(query) { if(previous!=query){scroll.scrollToItem(0);previous=query} }
     var folded by androidx.compose.runtime.saveable.rememberSaveable(query) {mutableStateOf(arrayListOf<String>())}
-    LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(start=20.dp,end=20.dp,bottom=112.dp)) {
+    LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(start=20.dp,end=20.dp,bottom=pageBottomDp.dp)) {
         if(short && m.campus.active && !keyboardUp) item {TermHeading("Biblioteca",m.campus)}
         if(groups==null) item {LinearProgressIndicator(Modifier.fillMaxWidth())}
         if(groups?.isEmpty()==true && !m.campus.syncing) item {
@@ -139,7 +139,7 @@ private val options = listOf(Shelf.ALL, Shelf.SAVED)
     val pager = navigation.pager
     val scroll=rememberScrollState()
     val widths=remember(options){mutableStateMapOf<Int,Int>()}
-    val bg=c.secondary;val selected=c.onSecondary;val off=c.onSurfaceVariant
+    val bg=c.secondaryContainer;val selected=c.onSecondaryContainer;val off=c.onSurfaceVariant
     val active=(navigation.confirmed-2).coerceIn(0,1)
     val highlighted=(pager.currentPage-2).coerceIn(0,1)
     LaunchedEffect(active,widths.size,scroll.maxValue) {
@@ -157,7 +157,9 @@ private val options = listOf(Shelf.ALL, Shelf.SAVED)
             val w=widths[i]!!.toFloat();val next=widths[j]!!.toFloat()
             val left=origin+w*(1f-kotlin.math.cos(angle).toFloat());val right=origin+w+next*kotlin.math.sin(angle).toFloat()
             val inset=4.dp.toPx();val radius=(size.height-2*inset)/2
-            drawRoundRect(bg,androidx.compose.ui.geometry.Offset(left,inset),androidx.compose.ui.geometry.Size(right-left,2*radius),androidx.compose.ui.geometry.CornerRadius(radius))
+            // drawBehind uses physical coordinates, while Row places from logical start.
+            val x = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) size.width - right else left
+            drawRoundRect(bg,androidx.compose.ui.geometry.Offset(x,inset),androidx.compose.ui.geometry.Size(right-left,2*radius),androidx.compose.ui.geometry.CornerRadius(radius))
         }
     }) {
         options.forEachIndexed {i,option ->

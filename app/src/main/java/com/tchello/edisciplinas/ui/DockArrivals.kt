@@ -1,11 +1,17 @@
 package com.tchello.edisciplinas.ui
 
+internal const val dockThicknessDp = 67
+internal const val dockBottomDp = 17
+internal const val pageBottomDp = dockThicknessDp + dockBottomDp + 28
+
+internal fun dockInsetDp(length: Float) = ((length - 4 * 48f) / 2).coerceIn(0f, 7f)
+
 // Four independent touch targets plus the two ends of the capsule.
 internal fun useStudyRail(widthDp: Float, heightDp: Float) =
     widthDp >= 840f && heightDp >= 4 * 48f + 2 * 7f
 
 /** Keep physical pages for Back/cancel, logical destinations for selection and arrival. */
-internal class DockArrivals(initialPage: Int) {
+internal class DockArrivals(initialPage: Int, private val arrive: (Int) -> Unit = {}) {
     var confirmed = initialPage
         private set
     private var requested: Int? = null
@@ -13,9 +19,10 @@ internal class DockArrivals(initialPage: Int) {
     private var restoring = false
     val selected get() = dockIndex(confirmed)
 
-    fun tap(page: Int): Int {
+    fun tap(page: Int, fromDock: Boolean = true): Int {
         restoring = false
-        return dockIndex(page).also { requested = it }
+        requested = page
+        return dockIndex(page).also { if (fromDock) arrive(it) }
     }
 
     fun beginDrag() {
@@ -29,12 +36,15 @@ internal class DockArrivals(initialPage: Int) {
     fun frame(page: Int, idle: Boolean): Int? {
         // Foundation may finish a scroll mutation before dispatching DragInteraction.Cancel.
         if (dragging || !idle || (restoring && page != confirmed)) return null
+        // An interrupted programmatic scroll can publish its old idle frame before
+        // the replacement scroll takes ownership. Never commit that intermediate page.
+        if (requested != null && page != requested) return null
         restoring = false
         val next = dockIndex(page)
-        val play = next != selected && next != requested
+        val play = next != selected && requested == null
         confirmed = page
         requested = null
-        return next.takeIf { play }
+        return next.takeIf { play }?.also(arrive)
     }
 
     fun cancel(): Int {

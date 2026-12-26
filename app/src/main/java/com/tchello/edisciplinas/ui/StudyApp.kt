@@ -35,7 +35,7 @@ import suite.updates.Updates
 internal val c @Composable get() = MaterialTheme.colorScheme
 internal val type @Composable get() = MaterialTheme.typography
 internal val groupShape = RoundedCornerShape(20.dp)
-internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 112.dp)
+internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, bottom = pageBottomDp.dp)
 
 @Composable fun StudyApp(model: StudyModel) {
     val pager = rememberPagerState(initialPage = model.initialPage) { 5 }
@@ -54,9 +54,12 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
         val p=pager.currentPage+pager.currentPageOffsetFraction
         p>1f && p<4f
     } }
-    val go: (Int) -> Unit = { tab ->
+    val tapTab: (Int) -> Unit = { tab ->
         val target = dockTarget(tab, navigation.confirmed, model.filter == Shelf.SAVED)
-        navigation.move(target, retap = true)
+        navigation.move(target, fromDock = true)
+    }
+    val go: (Int) -> Unit = { tab ->
+        navigation.move(dockTarget(tab, navigation.confirmed, model.filter == Shelf.SAVED))
     }
     val lifecycle=androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
@@ -129,7 +132,7 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
             Welcome(model)
         } else Row(if (course != null || detail != null) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
             if (wide && detail == null && course == null) {
-                FamilyDock(navigation, go, Modifier.align(Alignment.CenterVertically).padding(horizontal = 12.dp), rail = true)
+                FamilyDock(navigation, tapTab, Modifier.align(Alignment.CenterVertically).padding(horizontal = 12.dp), rail = true)
             }
             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                 HorizontalPager(pager, Modifier.fillMaxSize(), pageSpacing = 12.dp,
@@ -158,7 +161,7 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
                     }.widthIn(max=700.dp).fillMaxWidth().onSizeChanged {headerPx=it.height})
                 }
                 if (!wide && !ime && course == null && detail == null)
-                    FamilyDock(navigation, go, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+                    FamilyDock(navigation, tapTab, Modifier.align(Alignment.BottomCenter).padding(bottom = dockBottomDp.dp))
             }
         }
         // Keep the originating list composed so Back restores the exact reading position.
@@ -179,7 +182,7 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
         if (campus.showingHidden) HiddenEditor(campus)
     }
     if(campus.portal==null) Box(Modifier.fillMaxSize().safeDrawingPadding(),contentAlignment=Alignment.BottomCenter) {
-        SnackbarHost(snack,Modifier.padding(bottom=if(obscured)24.dp else 88.dp))
+        SnackbarHost(snack,Modifier.padding(bottom=if(obscured)24.dp else (dockThicknessDp + dockBottomDp + 8).dp))
     }
     campus.portal?.let { target -> key(target) { Surface(Modifier.fillMaxSize()) { PortalView(campus,target) } } }
 }
