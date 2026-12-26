@@ -4,7 +4,7 @@
 
 <p align="center">Um cliente Android independente para o <a href="https://edisciplinas.usp.br/">e-Disciplinas da USP</a>.</p>
 
-<p align="center"><a href="https://github.com/TchelloSimis/enhancedDisciplinas/releases/download/v1.0.0-beta.2/eDisciplinas-1.0.0-beta.2.apk"><strong>Baixar o APK · 1.0 beta 2</strong></a>　·　<a href="docs/guia.md">Guia de uso</a>　·　<a href="docs/privacidade.md">Privacidade</a>　·　<a href="CONTRIBUTING.md">Contribuir</a></p>
+<p align="center"><a href="https://github.com/TchelloSimis/enhancedDisciplinas/releases/download/v1.0.0-beta.4/eDisciplinas-1.0.0-beta.4.apk"><strong>Baixar o APK · 1.0 beta 4</strong></a>　·　<a href="docs/guia.md">Guia de uso</a>　·　<a href="docs/privacidade.md">Privacidade</a>　·　<a href="CONTRIBUTING.md">Contribuir</a></p>
 
 Em **Ajustes → Tema**, escolha **Sistema**, **Claro** ou **Escuro**. Em **Atualizações**, consulte versões estáveis do GitHub ou desative a busca automática.
 
@@ -18,7 +18,7 @@ O professor trocou a lista de exercícios depois que você baixou o PDF? O **eDi
 
 ## Primeiros passos
 
-1. Em um aparelho com **Android 12 ou posterior**, baixe o APK na [página da versão](https://github.com/TchelloSimis/enhancedDisciplinas/releases/tag/v1.0.0-beta.2). O Android pode pedir autorização para instalar pelo navegador ou gerenciador de arquivos.
+1. Em um aparelho com **Android 12 ou posterior**, baixe o APK da versão mais recente na [página de versões](https://github.com/TchelloSimis/enhancedDisciplinas/releases). O Android pode pedir autorização para instalar pelo navegador ou gerenciador de arquivos.
 2. Abra **eDisciplinas** e escolha **Explorar sem entrar** para conhecer o app com dados de exemplo. Para acessar suas turmas, toque em **Entrar com a USP**.
 3. Em **Disciplinas**, abra as opções da turma. Escolha o que deve aparecer em **Hoje** e ative o sino só para o que merece uma notificação.
 
