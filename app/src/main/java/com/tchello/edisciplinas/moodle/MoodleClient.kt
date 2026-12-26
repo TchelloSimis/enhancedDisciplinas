@@ -34,7 +34,8 @@ data class Module(
     val instance:Long? = null, val preview:String? = null, val fileRevision:String?=null, val fileBytes:Long?=null
 )
 
-class MoodleException internal constructor(val reason: Reason, val httpStatus: Int? = null) :
+class MoodleException internal constructor(val reason: Reason, val httpStatus: Int? = null,
+                                           internal val forumDirectory: Boolean = false) :
     IOException(reason.description) {
     enum class Reason(val description: String) {
         INVALID_INPUT("Confira a disciplina e entre de novo."),

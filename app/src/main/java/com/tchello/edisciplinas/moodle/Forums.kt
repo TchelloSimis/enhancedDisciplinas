@@ -60,7 +60,13 @@ internal fun MoodleClient.resolveForum(token: String, courseId: Long, moduleId: 
 }
 internal fun MoodleClient.forumDirectory(token:String,courseId:Long):Map<Long,Long> {
     require(courseId>0)
-    val data = decode(rest(token, "mod_forum_get_forums_by_courses", "courseids[0]" to "$courseId"))
+    // Direct reading resolves the shared directory and then reads one module in
+    // the same session. Keep the origin of a refusal without splitting that scope.
+    val data = try {
+        decode(rest(token, "mod_forum_get_forums_by_courses", "courseids[0]" to "$courseId"))
+    } catch (e: MoodleException) {
+        throw MoodleException(e.reason, e.httpStatus, forumDirectory = true).also { it.initCause(e) }
+    }
     val forums = (data as? JSONArray)?.objects() ?: invalidForum()
     return buildMap {
         for(row in forums) if(row.numberField("course")==courseId) {

@@ -98,6 +98,7 @@ class CampusLifecycleTest {
         @Volatile var rules = config
         @Volatile var grades = """{"usergrades":[{"courseid":7,"userid":10,"gradeitems":[]}]}"""
         @Volatile var status = fresh
+        @Volatile var enrollmentGate: Gate? = null
         @Volatile var statusGate: Gate? = null
         @Volatile var discussionsGate: Gate? = null
         @Volatile var forumDirectory = """[{"course":7,"cmid":42,"id":8},{"course":7,"cmid":43,"id":42}]"""
@@ -118,7 +119,11 @@ class CampusLifecycleTest {
             calls.add(method)
             when (method) {
                 "core_webservice_get_site_info" -> { siteGate?.hold(); """{"userid":$user}""" }
-                ENROL -> courses
+                ENROL -> courses.also {
+                    val gate = enrollmentGate
+                    // A transport may still return a refusal after cancellation.
+                    try { gate?.hold() } catch (_: InterruptedException) { gate?.hold() }
+                }
                 "core_course_get_contents" -> if ("&courseid=8" in form) otherContents else contents.also { contentGate?.hold() }
                 "mod_assign_get_assignments" -> rules.also { rulesGate?.hold() }
                 "mod_assign_get_submission_status" -> status.also { statusGate?.hold() }
@@ -405,6 +410,30 @@ class CampusLifecycleTest {
         assertEquals(listOf(a), db.pending(7))
     }
 
+    @Test fun directDirectoryRefusalSuspendsPendingSiblingUntilItsOwnScan() = scenario {
+        val db = db(); db.set(7, forumRule); contents = forums(42, 43)
+        campus.restore(); settle()
+        forumA = page("A2"); forumB = page("B2"); campus.refresh(); settle()
+        val a = db.pending(7).single { it.title == "A2" }
+        val b = db.pending(7).single { it.title == "B2" }
+        val entry = campus.catalog.entries.single { it.moduleId == 43L }
+        val directory = forumDirectory
+        forumDirectory = "403"; forumIds.clear()
+        val reader = campus.forumReading(entry)
+        try { reader.load(campus, false, null); fail("Expected directory refusal") }
+        catch (e: MoodleException) { assertEquals(403, e.httpStatus) }
+        assertTrue(reader.revoked); assertTrue(forumIds.isEmpty())
+        assertTrue(campus.updates.isEmpty()); assertTrue(db.feed().isEmpty())
+        assertFalse(db.permits(7, FORUM)); assertTrue(db.permits(8, FORUM)); assertTrue(db.permits(7))
+        assertEquals(setOf(a, b), db.pending(7).toSet())
+        forumDirectory = directory; contents = forums(43); enabled = true
+        campus.refresh(); settle()
+        assertEquals(listOf(42L), forumIds.toList()); assertEquals(listOf(b), posted.toList())
+        assertEquals(listOf(b), campus.updates); assertEquals(listOf(a), db.pending(7))
+        contents = forums(42); campus.refresh(); settle()
+        assertEquals(listOf(b, a), posted.toList()); assertTrue(db.pending(7).isEmpty())
+    }
+
     @Test fun periodicRefusalRetiresOpenConversationAndAttachmentButNotOnTimeout() = scenario {
         db().set(7, forumRule); contents = forums(42)
         campus.restore(); settle()
@@ -494,6 +523,56 @@ class CampusLifecycleTest {
             assertFalse(current.state.dirty || current.state.sending)
             assertTrue(calls.toString(), calls.all { "_get_" in it })
         }
+    }
+
+    @Test fun enrollmentDenialBeforeMainBlocksConfirmedWriteButTimeoutDoesNot() {
+        for (response in listOf("401", "403", "timeout")) scenario {
+            campus.restore(); settle()
+            val session = requireNotNull(campus.submissionSession(7, 8, 9))
+            session.open(); await { !session.state.busy }; session.edit("trabalho"); session.review()
+            val input = requireNotNull(session.state.review)
+            val enrollment = Gate(); enrollmentGate = enrollment; courses = response
+            val preflight = Gate(); statusGate = preflight
+            val held = HeldMain(main); main = held
+            try {
+                campus.refresh(); enrollment.entered.await()
+                session.send(input); preflight.entered.await()
+                held.paused = true; enrollment.release()
+                await { held.waiting.isNotEmpty() }
+                statusGate = null; preflight.release()
+                await { held.waiting.size >= 2 }
+                assertTrue(campus.connected && session.state.sending)
+                val writes = calls.filterNot { "_get_" in it }
+                if (response == "timeout") assertEquals(listOf("mod_assign_save_submission"), writes)
+                else assertTrue(writes.toString(), writes.isEmpty())
+                assertEquals(response == "timeout", checks.active(checks.stamp))
+            } finally { enrollment.release(); preflight.release(); held.resume() }
+            settle()
+            if (response == "timeout") assertTrue(campus.connected)
+            else { assertFalse(campus.connected); assertNull(saved); assertFalse(session.state.dirty) }
+        }
+    }
+
+    @Test fun lateEnrollmentRefusalCannotFenceRestoredSessionWithSameToken() = scenario {
+        campus.restore(); settle()
+        val dispatcher = main
+        val old = HeldMain(dispatcher); main = old
+        val gate = Gate(); enrollmentGate = gate
+        val roster = courses; courses = "401"
+        try {
+            campus.refresh(); gate.entered.await()
+            old.paused = true
+            campus.logout(); settle()
+            main = dispatcher
+            enrollmentGate = null; courses = roster; saved = token
+            campus.restore(); await { campus.connected }; settle()
+            val current = checks.stamp
+            gate.release(); await { old.waiting.isNotEmpty() }
+            assertTrue(checks.active(current))
+            old.resume()
+            assertTrue(checks.active(current) && campus.connected); assertEquals(token, saved)
+            assertNotNull(campus.submissionSession(7, 8, 9))
+        } finally { gate.release(); old.resume() }
     }
 
     @Test fun unrelatedCourseOrGradeRefusalDoesNotCancelAValidSubmission() = scenario {

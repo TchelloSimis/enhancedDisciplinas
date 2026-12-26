@@ -58,12 +58,15 @@ internal class CourseChecks {
         io.cancel(id)
     }
 
+    // Close emission and submission gates before waiting for Main to clear the UI.
+    fun beginRejection(epoch: Long): Boolean = synchronized(fence) {
+        if (epoch != stamp) return false
+        revoking = true
+        true
+    }
+
     private suspend fun reject(io: CampusIo, epoch: Long, token: String) {
-        // Close the emission gate before waiting for the main thread to clear the UI.
-        synchronized(fence) {
-            if (epoch != stamp) return
-            revoking = true
-        }
+        if (!beginRejection(epoch)) return
         withContext(NonCancellable + io.main) {
             if (epoch != stamp) return@withContext
             val live = listeners.keys.toList().filter { it.owns(token) }
@@ -85,11 +88,12 @@ internal class CourseChecks {
             if (e.deniesAccess() && epoch == stamp) {
                 if (e.reason == MoodleException.Reason.AUTHENTICATION || e.httpStatus == 401) reject(io, epoch, token)
                 else {
-                    runCatching { db.deny(id, kind, module) }
+                    val deniedModule = if (kind == WatchKind.FORUM && e.forumDirectory) null else module
+                    runCatching { db.deny(id, kind, deniedModule) }
                     withContext(NonCancellable + io.main) {
                         if (epoch == stamp) {
                             runCatching { ruleChanged(io, id) }
-                            listeners.keys.toList().filter { it.owns(token) }.forEach { it.denied(id, kind, module) }
+                            listeners.keys.toList().filter { it.owns(token) }.forEach { it.denied(id, kind, deniedModule) }
                         }
                     }
                 }

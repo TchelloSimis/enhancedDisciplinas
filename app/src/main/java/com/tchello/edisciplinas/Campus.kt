@@ -359,7 +359,7 @@ internal class Campus(private val io: CampusIo,private val scope:CoroutineScope,
             else checks.fetch(io, stamp, token, db, id, kind, revalidate = kind == WatchKind.GRADE, module = module) { fetch(token, user) }
         } }
         catch(e:MoodleException) {
-            if (owns(token) && user == owner && e.reason == MoodleException.Reason.AUTHENTICATION) fail(e)
+            if (stamp == checks.stamp && owns(token) && user == owner && e.reason == MoodleException.Reason.AUTHENTICATION) fail(e)
             throw e
         }
         if (epoch != generation || user != owner || watches?.permits(id) != true || !checks.active(stamp) ||
@@ -439,13 +439,15 @@ internal class Campus(private val io: CampusIo,private val scope:CoroutineScope,
         access=token;loginPending=fresh;accepting=false
         checks.attach(this)
         val account = accountGeneration
+        val stamp = checks.stamp
+        val onDenied: () -> Unit = { checks.beginRejection(stamp) }
         worker=scope.launch {
             try {
                 // Race the first identity read with the encrypted cache. Both constrain
                 // this login, even if Cancel wins the race to stop the worker.
                 val disk = index ?: withContext(Dispatchers.IO) { FastIndex(File(io.cache, "courses07"), token) }.also { index = it }
                 fun inspect(actual: Long?, failure: Throwable?) {
-                    if (account != accountGeneration || access != token) throw CancellationException()
+                    if (stamp != checks.stamp || account != accountGeneration || access != token) throw CancellationException()
                     val rejected = (failure as? Exception)?.deniesAccess() == true
                     when (connectionDecision(epoch != generation, rejected, checks.owner, actual)) {
                         ConnectionDecision.REVOKE -> { rejectAccess(); throw CancellationException() }
@@ -466,12 +468,12 @@ internal class Campus(private val io: CampusIo,private val scope:CoroutineScope,
                     } else null
                 }
                 val request = async(Dispatchers.IO) {
-                    val user = guardedEnrollment(io.main, { api.siteUser(token) }) {
+                    val user = guardedEnrollment(io.main, { api.siteUser(token) }, onDenied) {
                         inspect(it.getOrNull(), it.exceptionOrNull())
                     }.getOrElse { return@async Result.failure<Enrollment>(it) }
                     cache.await()
                     ensureActive()
-                    guardedEnrollment(io.main, { api.enrollment(token, user) }) {
+                    guardedEnrollment(io.main, { api.enrollment(token, user) }, onDenied) {
                         inspect(it.getOrNull()?.owner, it.exceptionOrNull())
                     }
                 }

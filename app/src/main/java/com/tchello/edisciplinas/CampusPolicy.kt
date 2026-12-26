@@ -10,8 +10,10 @@ internal fun Exception.deniesAccess() = this is MoodleException &&
 // A blocking call may finish while cancellation is already in flight. Preserve an explicit
 // rejection for the account fence, without ever publishing late success as a new session.
 internal suspend fun <T> guardedEnrollment(dispatcher: CoroutineDispatcher, read: () -> T,
+                                       onDenied: () -> Unit = {},
                                        inspect: (Result<T>) -> Unit): Result<T> {
     val result = runCatching { runInterruptible { read() } }
+    if ((result.exceptionOrNull() as? Exception)?.deniesAccess() == true) onDenied()
     withContext(NonCancellable + dispatcher) { inspect(result) }
     return result
 }
