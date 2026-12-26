@@ -5,6 +5,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -50,6 +52,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
@@ -180,10 +183,27 @@ internal fun rememberStudyPager(pager: PagerState): StudyPager {
     return navigation
 }
 
+// Reserve four independently rounded cells, not one rounded 192 dp span.
+@Composable
+private fun minimumSlotDp() = with(LocalDensity.current) { maxOf(48f, 48.dp.roundToPx().toDp().value) }
+
 /** Same four targets, alignment, pressure, glyphs and disk in either orientation. */
 @Composable
 internal fun FamilyDock(navigation: StudyPager, onTab: (Int) -> Unit, modifier: Modifier = Modifier,
                         rail: Boolean = false) {
+    if (rail) {
+        DockCapsule(navigation, onTab, modifier.width(dockThicknessDp.dp).height(286.dp), rail = true)
+    } else {
+        BoxWithConstraints(modifier.widthIn(max = 286.dp).fillMaxWidth().height(dockThicknessDp.dp)) {
+            val length = dockContentDp(maxWidth.value, minimumSlotDp()).dp
+            val viewport = if (length > maxWidth) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+            DockCapsule(navigation, onTab, viewport.width(length).height(dockThicknessDp.dp), rail = false)
+        }
+    }
+}
+
+@Composable
+private fun DockCapsule(navigation: StudyPager, onTab: (Int) -> Unit, modifier: Modifier, rail: Boolean) {
     val pager = navigation.pager
     val input = LocalInputModeManager.current
     val focus = LocalFocusManager.current
@@ -199,15 +219,27 @@ internal fun FamilyDock(navigation: StudyPager, onTab: (Int) -> Unit, modifier: 
     fun position() = dockPosition(pager.currentPage + pager.currentPageOffsetFraction)
     val active = dockIndex(navigation.confirmed)
     Surface(
-        modifier = if (rail) modifier.width(dockThicknessDp.dp).height(286.dp)
-            else modifier.widthIn(max = 286.dp).fillMaxWidth().height(dockThicknessDp.dp),
+        modifier = modifier,
         shape = CircleShape,
         color = if (dark) colors.surfaceContainerHigh else colors.surfaceContainer,
         shadowElevation = 0.dp,
     ) {
-        BoxWithConstraints(Modifier.selectableGroup(), contentAlignment = if (rail) Alignment.TopCenter else Alignment.CenterStart) {
+        // Sibling cells receive different pointer subsets. Latch a second finger at
+        // their common ancestor until the next gesture, including the last UP.
+        var multiple by remember { mutableStateOf(false) }
+        val group = Modifier.selectableGroup().pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(false, PointerEventPass.Initial)
+                multiple = currentEvent.changes.size > 1
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.changes.size > 1) multiple = true
+                } while (event.changes.any { it.pressed })
+            }
+        }
+        BoxWithConstraints(group, contentAlignment = if (rail) Alignment.TopCenter else Alignment.CenterStart) {
             val length = if (rail) maxHeight else maxWidth
-            val inset = dockInsetDp(length.value).dp
+            val inset = dockInsetDp(length.value, minimumSlotDp()).dp
             val slot = (length - inset * 2) / DockPage.entries.size
             val diameter = minOf(51.dp, slot)
             fun displacement(px: Int) = if (rail) IntOffset(0, px) else IntOffset(px, 0)
@@ -220,7 +252,7 @@ internal fun FamilyDock(navigation: StudyPager, onTab: (Int) -> Unit, modifier: 
                 val interactions = remember { MutableInteractionSource() }
                 val keyPressed by interactions.collectIsPressedAsState()
                 var down by remember { mutableStateOf(false) }
-                val pressed = down || (keyboard && keyPressed)
+                val pressed = (down && !multiple) || (keyboard && keyPressed)
                 val focused by interactions.collectIsFocusedAsState()
                 Box(
                     modifier = cell.offset { displacement((inset + slot * index).roundToPx()) }
@@ -228,14 +260,30 @@ internal fun FamilyDock(navigation: StudyPager, onTab: (Int) -> Unit, modifier: 
                         .pointerInput(Unit) {
                             awaitEachGesture {
                                 val first = awaitFirstDown(false, PointerEventPass.Initial)
-                                down = true
+                                val guard = DockTapGuard(viewConfiguration.touchSlop)
+                                down = !multiple
                                 try {
                                     while (true) {
-                                        val change = awaitPointerEvent(PointerEventPass.Initial).changes
-                                            .firstOrNull { it.id == first.id } ?: break
-                                        if (!change.pressed || change.isConsumed ||
-                                            change.position.x !in 0f..size.width.toFloat() ||
-                                            change.position.y !in 0f..size.height.toFloat()) break
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val point = event.changes.singleOrNull()
+                                        down = guard.track(
+                                            single = !multiple && point != null && point.id == first.id,
+                                            inside = point != null && !point.isConsumed &&
+                                                point.position.x >= 0f && point.position.x < size.width &&
+                                                point.position.y >= 0f && point.position.y < size.height,
+                                            distance = point?.let { (it.position - first.position).getDistance() } ?: 0f,
+                                        )
+                                        if (guard.consumeUp) event.changes.forEach {
+                                            if (it.previousPressed && !it.pressed) it.consume()
+                                        }
+                                        if (event.changes.none { it.pressed }) break
+                                        // Leave MOVE and the scrolling parent's velocity sample alone.
+                                        if (awaitPointerEvent(PointerEventPass.Final).changes.any {
+                                                it.previousPressed && it.pressed && it.isConsumed
+                                            }) {
+                                            guard.scrollClaimed()
+                                            down = false
+                                        }
                                     }
                                 } finally { down = false }
                             }
