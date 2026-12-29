@@ -9,9 +9,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -49,11 +46,11 @@ class PdfWebActivity : ComponentActivity() {
                     Column(Modifier.safeDrawingPadding().imePadding()) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = { finish() }) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar")
+                                Icon(CampusIcons.AutoMirrored.ArrowBack, "Voltar")
                             }
                             Text(URI(link).host, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                             IconButton(onClick = { copyPdfLink(link) }) {
-                                Icon(Icons.Rounded.ContentCopy, "Copiar link")
+                                Icon(CampusIcons.ContentCopy, "Copiar link")
                             }
                         }
                         if (isolated) PdfWebDocument(link)

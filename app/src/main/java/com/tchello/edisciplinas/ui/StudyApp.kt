@@ -7,11 +7,6 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.selection.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -189,7 +184,7 @@ internal val pageSpace = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, 
 
 @Composable internal fun Header(title: String, demo: Boolean = false, back: (() -> Unit)? = null, open: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        if (back != null) IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar") }
+        if (back != null) IconButton(back) { Icon(CampusIcons.AutoMirrored.ArrowBack, "Voltar") }
         Text(title, Modifier.weight(1f).semantics { heading() }, style = type.headlineLarge, fontWeight = SemiBold)
         if (demo && open != null) TextButton(open) { Text("Exemplo") }
     }
@@ -221,7 +216,7 @@ internal fun Entry.whenLabel(today: LocalDate? = null): String {
         val highlighted=saved || e.kind=="assign"
         Box(Modifier.size(44.dp).background(if(highlighted)c.tertiaryContainer else c.secondaryContainer,
             if(highlighted) CircleShape else RoundedCornerShape(16.dp)),contentAlignment=Alignment.Center) {
-            Icon(if (saved) Icons.Rounded.Bookmark else glyph(e),
+            Icon(if (saved) CampusIcons.Bookmark else glyph(e),
                 if (saved) "Salvo" else null, tint = if(highlighted)c.onTertiaryContainer else c.onSecondaryContainer, modifier = Modifier.size(22.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -232,8 +227,8 @@ internal fun Entry.whenLabel(today: LocalDate? = null): String {
             if (supporting.isNotBlank() && supporting != e.title) Text(supporting, style = type.bodyMedium, color = c.onSurfaceVariant)
         }
         if(e.preview!=null && model.campus.active) IconButton({model.campus.read(e)}) {
-            if(e.isPhoto()) Icon(Icons.Rounded.ZoomIn,"Ver imagem: ${e.title} · ${e.course}",tint=c.primary)
-            else Icon(Icons.AutoMirrored.Rounded.MenuBook,"Ler ${e.title} · ${e.course}",tint=c.primary)
+            if(e.isPhoto()) Icon(CampusIcons.ZoomIn,"Ver imagem: ${e.title} · ${e.course}",tint=c.primary)
+            else Icon(CampusIcons.AutoMirrored.MenuBook,"Ler ${e.title} · ${e.course}",tint=c.primary)
         }
     }
 }
@@ -268,7 +263,7 @@ internal fun Entry.whenLabel(today: LocalDate? = null): String {
                                 Text(first.whenLabel(today).substringBefore(" · "),style=type.titleMedium,fontWeight=SemiBold)
                                 if(time!=null && !first.allDay) Text(time.format(clock),style=type.displayLarge.copy(fontFeatureSettings="tnum"),fontWeight=Bold)
                             }
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight,null)
+                            Icon(CampusIcons.AutoMirrored.KeyboardArrowRight,null)
                         }
                         Spacer(Modifier.height(20.dp))
                         Text(first.title, style = type.headlineSmall, fontWeight = SemiBold)

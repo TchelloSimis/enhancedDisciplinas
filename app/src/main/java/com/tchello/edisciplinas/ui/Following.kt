@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.selection.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -37,9 +35,9 @@ internal val WatchKind.label get()=when(this) {
     val name = campus.courseOptions[course.id] ?: course.displayTitle()
     IconButton({ campus.editingCourse = course.id }, enabled = campus.preferencesReady && !campus.writingRule) {
         Icon(when {
-            rule.notify.isNotEmpty() -> Icons.Rounded.NotificationsActive
-            rule.follow.isNotEmpty() -> Icons.Rounded.Bookmarks
-            else -> Icons.Rounded.MoreHoriz
+            rule.notify.isNotEmpty() -> CampusIcons.NotificationsActive
+            rule.follow.isNotEmpty() -> CampusIcons.Bookmarks
+            else -> CampusIcons.MoreHoriz
         }, "Opções de $name")
     }
 }
@@ -107,7 +105,7 @@ internal val WatchKind.label get()=when(this) {
                 IconToggleButton(ring, { enable ->
                     change(edit.alert(kind, enable).copy(follow = if (enable) edit.follow + kind else edit.follow))
                 }, enabled = !waiting) {
-                    Icon(if (ring) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
+                    Icon(if (ring) CampusIcons.NotificationsActive else CampusIcons.NotificationsNone,
                         "Notificar: ${kind.label} · ${campus.courseOptions[id]}")
                 }
             }
@@ -176,7 +174,7 @@ internal fun WatchEdit.topicLabel(labels: Map<String, String>): String {
         verticalAlignment = Alignment.CenterVertically) {
         Text(if (choosing) "Tópicos de Hoje e dos avisos" else edit.topicLabel(labels),
             Modifier.weight(1f).padding(horizontal = 12.dp), style = type.labelLarge, color = c.primary)
-        Icon(if (choosing) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, "Escolher tópicos")
+        Icon(if (choosing) CampusIcons.ExpandLess else CampusIcons.ExpandMore, "Escolher tópicos")
     }
     AnimatedVisibility(choosing) {
         val counts = remember(labels) { labels.values.groupingBy { it }.eachCount() }
@@ -206,7 +204,7 @@ internal fun WatchEdit.topicLabel(labels: Map<String, String>): String {
 @Composable internal fun HiddenCourses(campus: Campus) {
     val hidden = campus.offerings.filter { campus.watchRules[it.id]?.hidden == true }
     if (hidden.isNotEmpty()) TextButton({ campus.showingHidden = true }) {
-        Icon(Icons.Rounded.VisibilityOff, null); Spacer(Modifier.width(8.dp)); Text("Ocultas (${hidden.size})")
+        Icon(CampusIcons.VisibilityOff, null); Spacer(Modifier.width(8.dp)); Text("Ocultas (${hidden.size})")
     }
 }
 
@@ -236,7 +234,7 @@ internal fun WatchEdit.topicLabel(labels: Map<String, String>): String {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             Text(if(unread.isEmpty())"Novidades" else "Novidades · ${unread.size}",Modifier.weight(1f),style=type.titleLarge,fontWeight=SemiBold)
             if(tracked.isNotEmpty()) IconButton({campus.checkNow(true)},enabled=!campus.syncing && !campus.checkingNow && !campus.writingRule && !campus.saving) {
-                if(campus.checkingNow)CircularProgressIndicator(Modifier.size(22.dp),strokeWidth=2.dp) else Icon(Icons.Rounded.Refresh,"Verificar novidades")
+                if(campus.checkingNow)CircularProgressIndicator(Modifier.size(22.dp),strokeWidth=2.dp) else Icon(CampusIcons.Refresh,"Verificar novidades")
             }
         }
         if(tracked.isEmpty()) {

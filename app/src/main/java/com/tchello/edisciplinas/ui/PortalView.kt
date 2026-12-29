@@ -9,9 +9,6 @@ import android.webkit.*
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,12 +39,12 @@ import java.io.ByteArrayInputStream
     BackHandler { if(!target.signingIn && web.canGoBack()) web.goBack() else campus.closePortal() }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically) {
-            IconButton({campus.closePortal()}) { Icon(Icons.Rounded.Close,"Fechar") }
+            IconButton({campus.closePortal()}) { Icon(CampusIcons.Close,"Fechar") }
             Text(host,Modifier.weight(1f),style=type.titleMedium)
             IconButton({
                 problem=null
                 if(target.signingIn) { campus.closePortal();campus.signIn() } else web.loadUrl(target.start)
-            }) { Icon(Icons.Rounded.Refresh, if (target.signingIn) "Reiniciar login" else "Reabrir página") }
+            }) { Icon(CampusIcons.Refresh, if (target.signingIn) "Reiniciar login" else "Reabrir página") }
         }
         if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         problem?.let { Text(it,Modifier.padding(16.dp),color=c.error,style=type.bodyMedium) }

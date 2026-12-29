@@ -3,9 +3,6 @@ package com.tchello.edisciplinas.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -53,7 +50,7 @@ import com.tchello.edisciplinas.*
         DialogBars()
         Row(Modifier.fillMaxWidth().padding(start=24.dp,end=12.dp),verticalAlignment=Alignment.CenterVertically) {
             Text(shelf.label,Modifier.weight(1f).semantics{heading()},style=type.headlineSmall,fontWeight=SemiBold)
-            IconButton(close){Icon(Icons.Rounded.Close,"Fechar")}
+            IconButton(close){Icon(CampusIcons.Close,"Fechar")}
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false),contentPadding=PaddingValues(start=12.dp,end=12.dp,bottom=24.dp)) {
             groups.forEach { group ->
@@ -72,7 +69,7 @@ import com.tchello.edisciplinas.*
                                 if(context.isNotBlank() && context!=entry.title)Text(context,style=type.bodyMedium,color=c.onSurfaceVariant)
                                 model.campus.savedCopyLabel(entry)?.let {CopyStatus(it)}
                             }
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight,null)
+                            Icon(CampusIcons.AutoMirrored.KeyboardArrowRight,null)
                         }
                     }
                 }

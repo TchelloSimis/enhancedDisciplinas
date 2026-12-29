@@ -6,10 +6,6 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.selection.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -38,7 +34,7 @@ import kotlinx.coroutines.*
                         Text(it.whenLabel(m.now.atZone(uspZone).toLocalDate()), style = type.bodyMedium, color = c.onSurfaceVariant)
                     }
                 }
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight,null,tint = c.onSurfaceVariant)
+                Icon(CampusIcons.AutoMirrored.KeyboardArrowRight,null,tint = c.onSurfaceVariant)
             }
         }
     }
@@ -75,8 +71,8 @@ private val options = listOf(Shelf.ALL, Shelf.SAVED)
         Spacer(Modifier.height(10.dp))
         TextField(value=m.query,onValueChange={m.query=it.take(150)},singleLine=true,
             modifier=Modifier.fillMaxWidth(),shape=CircleShape,placeholder={Text("Buscar")},
-            leadingIcon={Icon(Icons.Rounded.Search,null)},trailingIcon={
-                if(m.query.isNotEmpty())IconButton({m.query=""}){Icon(Icons.Rounded.Close,"Limpar busca")}
+            leadingIcon={Icon(CampusIcons.Search,null)},trailingIcon={
+                if(m.query.isNotEmpty())IconButton({m.query=""}){Icon(CampusIcons.Close,"Limpar busca")}
             },colors=TextFieldDefaults.colors(unfocusedIndicatorColor=androidx.compose.ui.graphics.Color.Transparent,
                 focusedIndicatorColor=androidx.compose.ui.graphics.Color.Transparent,unfocusedContainerColor=c.surfaceContainerHigh))
         Spacer(Modifier.height(8.dp));LibraryTabs(options,navigation);Spacer(Modifier.height(8.dp))
@@ -122,7 +118,7 @@ private val options = listOf(Shelf.ALL, Shelf.SAVED)
                         Text(group.name,Modifier.weight(1f).semantics{heading();stateDescription=if(show) "Expandida" else "Recolhida"},
                             style=type.titleMedium,fontWeight=SemiBold)
                         Text(group.entries.size.toString(),style=type.labelLarge)
-                        Icon(if(show)Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,null)
+                        Icon(if(show)CampusIcons.KeyboardArrowUp else CampusIcons.KeyboardArrowDown,null)
                     }
                 }
             }
@@ -180,11 +176,11 @@ private val options = listOf(Shelf.ALL, Shelf.SAVED)
     val backDispatcher=androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     Column(Modifier.widthIn(max = 700.dp).fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ if(backDispatcher!=null)backDispatcher.onBackPressed() else m.detail=null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Voltar") }
+            IconButton({ if(backDispatcher!=null)backDispatcher.onBackPressed() else m.detail=null }) { Icon(CampusIcons.AutoMirrored.ArrowBack,"Voltar") }
             val section = if (demo) "Exemplo" else e.section.takeUnless { it == e.title || it == e.course }
             if (section.isNullOrBlank()) Spacer(Modifier.weight(1f))
             else Text(section, Modifier.weight(1f), style = type.labelLarge, color = c.onSurfaceVariant)
-            IconToggleButton(saved, { m.star(e.id, it) }, enabled = !m.campus.active || m.campus.preferencesReady) { Icon(if (saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,if (saved) "Remover dos salvos" else "Salvar") }
+            IconToggleButton(saved, { m.star(e.id, it) }, enabled = !m.campus.active || m.campus.preferencesReady) { Icon(if (saved) CampusIcons.Bookmark else CampusIcons.BookmarkBorder,if (saved) "Remover dos salvos" else "Salvar") }
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp,vertical = 20.dp)) {
             val repeatedCaption = e.kind == "file" && e.text == e.title

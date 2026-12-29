@@ -6,9 +6,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -81,13 +78,13 @@ private suspend fun decodeStill(dir:File,load:suspend(OutputStream)->Unit):Still
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp),verticalAlignment=Alignment.CenterVertically) {
-            IconButton(close){Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Fechar imagem")}
+            IconButton(close){Icon(CampusIcons.AutoMirrored.ArrowBack,"Fechar imagem")}
             Column(Modifier.weight(1f)) {
                 Text(entry.title,Modifier.semantics { heading() },style=type.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
                 image?.let { Text("${it.width} × ${it.height}"+if(it.animated) " · Primeiro quadro" else "",style=type.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             if (onSave != null) IconButton(onClick = onSave, enabled = !saving) {
-                Icon(Icons.Rounded.Download, "Salvar imagem")
+                Icon(CampusIcons.Download, "Salvar imagem")
             }
         }
         val src=image
@@ -116,8 +113,8 @@ private suspend fun decodeStill(dir:File,load:suspend(OutputStream)->Unit):Still
         })
     }
     Row(Modifier.fillMaxWidth().padding(vertical=8.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
-        IconButton({move(pose.scale/1.6f)},enabled=pose.scale>1f){Icon(Icons.Rounded.Remove,"Reduzir imagem")}
+        IconButton({move(pose.scale/1.6f)},enabled=pose.scale>1f){Icon(CampusIcons.Remove,"Reduzir imagem")}
         FilledTonalButton({move(1f)},Modifier.widthIn(min=104.dp).semantics { contentDescription="Ajustar à tela" }) {Text("${(pose.scale*100).roundToInt()}%")}
-        IconButton({move(pose.scale*1.6f)},enabled=pose.scale<10f){Icon(Icons.Rounded.Add,"Ampliar imagem")}
+        IconButton({move(pose.scale*1.6f)},enabled=pose.scale<10f){Icon(CampusIcons.Add,"Ampliar imagem")}
     }
 }

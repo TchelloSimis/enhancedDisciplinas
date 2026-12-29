@@ -7,9 +7,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -63,7 +60,7 @@ internal fun Forums(campus: Campus, e: Entry, close: () -> Unit) {
                 Column(Modifier.widthIn(max = 700.dp).fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar") }
+                        IconButton(onClick = back) { Icon(CampusIcons.AutoMirrored.ArrowBack, "Voltar") }
                         Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                             if (topic != null && e.title != title) Text(e.title, style = type.labelLarge,
                                 color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -72,7 +69,7 @@ internal fun Forums(campus: Campus, e: Entry, close: () -> Unit) {
                                 onTextLayout = { clipped = it.hasVisualOverflow })
                         }
                         if (topic == null) FilledTonalIconButton(onClick = { if (!loading) { loading = true; revision++ } }, enabled = !loading) {
-                            Icon(Icons.Rounded.Refresh, "Atualizar tópicos")
+                            Icon(CampusIcons.Refresh, "Atualizar tópicos")
                         }
                     }
                     ForumContents(campus, e, reading, topic, title.takeUnless { clipped }, revision, loading,
@@ -124,8 +121,8 @@ private fun ForumContents(campus: Campus, e: Entry, reading: ForumReading, selec
     CompositionLocalProvider(androidx.compose.runtime.saveable.LocalSaveableStateRegistry provides null) {
         OutlinedTextField(query, ::search, Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             label = { Text("Buscar tópicos carregados") }, singleLine = true, shape = RoundedCornerShape(22.dp),
-            leadingIcon = { Icon(Icons.Rounded.Search, null) }, trailingIcon = {
-                if (query.isNotEmpty()) IconButton({ search("") }) { Icon(Icons.Rounded.Close, "Limpar busca") }
+            leadingIcon = { Icon(CampusIcons.Search, null) }, trailingIcon = {
+                if (query.isNotEmpty()) IconButton({ search("") }) { Icon(CampusIcons.Close, "Limpar busca") }
             })
     }
     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -217,7 +214,7 @@ private fun Conversation(campus: Campus, e: Entry, reading: ForumReading,
                     for (file in post.files) {
                         if (previewType(file.address) != null) {
                             FilledTonalButton({ campus.readAttachment(e, file.address, file.title) }) {
-                                Icon(Icons.Rounded.AttachFile, null)
+                                Icon(CampusIcons.AttachFile, null)
                                 Text(file.title)
                             }
                         } else Text("Anexo sem prévia: ${file.title}", style = type.bodyMedium)

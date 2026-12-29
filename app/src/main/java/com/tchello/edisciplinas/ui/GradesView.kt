@@ -5,9 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import com.tchello.edisciplinas.GradeAnchors
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -58,12 +55,12 @@ internal fun GradesView(
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Voltar")
+                        Icon(CampusIcons.AutoMirrored.ArrowBack, "Voltar")
                     }
                     Text("Notas", Modifier.weight(1f).padding(horizontal = 8.dp).semantics { heading() },
                         style = type.headlineMedium, fontWeight = SemiBold)
                     FilledTonalIconButton(onClick = { attempt++ }, enabled = !loading) {
-                        Icon(Icons.Rounded.Refresh, "Atualizar notas")
+                        Icon(CampusIcons.Refresh, "Atualizar notas")
                     }
                 }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().semantics {

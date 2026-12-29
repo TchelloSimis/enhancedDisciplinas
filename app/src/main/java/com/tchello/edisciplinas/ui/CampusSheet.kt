@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -34,7 +32,7 @@ import androidx.compose.ui.window.DialogWindowProvider
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, Modifier.weight(1f).semantics { heading() }, style = type.titleLarge)
                     IconButton(dismiss, Modifier.size(48.dp).focusRequester(close), enabled = canDismiss) {
-                        Icon(Icons.Rounded.Close, "Fechar: $title")
+                        Icon(CampusIcons.Close, "Fechar: $title")
                     }
                 }
                 Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState())

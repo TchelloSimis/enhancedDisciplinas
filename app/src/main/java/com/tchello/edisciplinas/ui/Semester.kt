@@ -11,10 +11,6 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.selection.*
 import androidx.compose.foundation.shape.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.*
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -43,12 +39,12 @@ import androidx.compose.ui.text.style.TextOverflow
             if (campus.terms.size < 2) Text(current.label, style = type.titleMedium, fontWeight = SemiBold)
             else FilledTonalButton({open=true},enabled=campus.locks.visibility) {
                 Text(current.label,style=type.titleMedium,fontWeight=SemiBold)
-                Icon(Icons.Rounded.KeyboardArrowDown,"Escolher semestre")
+                Icon(CampusIcons.KeyboardArrowDown,"Escolher semestre")
             }
             Spacer(Modifier.weight(1f))
             IconButton(campus::refresh,enabled=campus.canRefresh) {
                 if(campus.syncing && campus.loaded.isNotEmpty()) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp)
-                else Icon(Icons.Rounded.Refresh,"Atualizar disciplinas")
+                else Icon(CampusIcons.Refresh,"Atualizar disciplinas")
             }
         }
         Coverage(campus)
@@ -69,7 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
                         val label=if(term.half==0) "Sem semestre" else "${term.half}º semestre"
                         Text(label,Modifier.weight(1f).semantics { contentDescription=term.label },style=type.titleMedium,color=ink)
                         Text(if(rows.size==1) "1 turma" else "${rows.size} turmas",color=if(chosen) ink else c.onSurfaceVariant,style=type.bodyMedium)
-                        if(chosen) Icon(Icons.Rounded.Check,null,Modifier.padding(start=12.dp),tint=ink)
+                        if(chosen) Icon(CampusIcons.Check,null,Modifier.padding(start=12.dp),tint=ink)
                     }
                 }
             }
@@ -196,7 +192,7 @@ import androidx.compose.ui.text.style.TextOverflow
     LazyColumn(Modifier.widthIn(max=700.dp).fillMaxSize(),state=listState,contentPadding=PaddingValues(start=18.dp,end=18.dp,top=8.dp,bottom=40.dp)) {
         item {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                IconButton({if(tasksOnly)tasksOnly=false else m.course=null}) {Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Voltar")}
+                IconButton({if(tasksOnly)tasksOnly=false else m.course=null}) {Icon(CampusIcons.AutoMirrored.ArrowBack,"Voltar")}
                 val name = subject.displayTitle()
                 val code = subject.badge().takeUnless { it.isBlank() || it == name }
                 val fullName = listOfNotNull(code, name).joinToString(" · ")
@@ -234,7 +230,7 @@ import androidx.compose.ui.text.style.TextOverflow
                     Row(Modifier.padding(horizontal=16.dp,vertical=17.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
                         Text(title,Modifier.weight(1f).semantics { heading();stateDescription=if(show) "Expandida" else "Recolhida" },style=type.titleMedium,fontWeight=SemiBold)
                         Text(rows.size.toString(),style=type.labelLarge,color=if(show)c.onSecondaryContainer else c.onSurfaceVariant)
-                        Icon(Icons.Rounded.KeyboardArrowDown,null,Modifier.rotate(rotation))
+                        Icon(CampusIcons.KeyboardArrowDown,null,Modifier.rotate(rotation))
                     }
                 }
             }
@@ -264,15 +260,15 @@ import androidx.compose.ui.text.style.TextOverflow
 }
 
 internal fun glyph(e:Entry):ImageVector = when {
-    e.pdf!=null -> Icons.Rounded.PictureAsPdf
-    e.isPhoto() -> Icons.Rounded.Image
-    e.preview!=null -> Icons.Rounded.Description
-    e.kind=="forum" -> Icons.Rounded.Forum
-    e.kind=="folder" -> Icons.Rounded.Folder
-    e.kind=="assign" -> Icons.AutoMirrored.Rounded.Assignment
-    e.kind=="quiz" || e.kind=="questionnaire" -> Icons.Rounded.Quiz
-    e.kind=="url" -> Icons.Rounded.Link
-    e.kind=="book" -> Icons.AutoMirrored.Rounded.MenuBook
-    e.date!=null -> Icons.Rounded.Event
-    else -> Icons.AutoMirrored.Rounded.Article
+    e.pdf!=null -> CampusIcons.PictureAsPdf
+    e.isPhoto() -> CampusIcons.Image
+    e.preview!=null -> CampusIcons.Description
+    e.kind=="forum" -> CampusIcons.Forum
+    e.kind=="folder" -> CampusIcons.Folder
+    e.kind=="assign" -> CampusIcons.AutoMirrored.Assignment
+    e.kind=="quiz" || e.kind=="questionnaire" -> CampusIcons.Quiz
+    e.kind=="url" -> CampusIcons.Link
+    e.kind=="book" -> CampusIcons.AutoMirrored.MenuBook
+    e.date!=null -> CampusIcons.Event
+    else -> CampusIcons.AutoMirrored.Article
 }

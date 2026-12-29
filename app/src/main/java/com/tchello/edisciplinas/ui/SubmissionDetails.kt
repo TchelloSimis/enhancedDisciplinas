@@ -4,9 +4,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -30,9 +27,9 @@ internal fun SubmissionHeader(record: SubmissionRecord?, loaded: Boolean, idle: 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val icon = when (record?.state) {
-            WorkState.SUBMITTED -> Icons.Rounded.CheckCircle
-            WorkState.DRAFT -> Icons.Rounded.EditNote
-            else -> Icons.Rounded.Assignment
+            WorkState.SUBMITTED -> CampusIcons.CheckCircle
+            WorkState.DRAFT -> CampusIcons.EditNote
+            else -> CampusIcons.Assignment
         }
         Icon(icon, null, Modifier.size(28.dp), tint = colors.primary)
         Column(Modifier.weight(1f)) {
@@ -47,7 +44,7 @@ internal fun SubmissionHeader(record: SubmissionRecord?, loaded: Boolean, idle: 
                 style = type.bodyMedium, color = colors.onSurfaceVariant)
         }
         IconButton(onClick = refresh, enabled = idle) {
-            Icon(Icons.Rounded.Refresh, "Atualizar situação")
+            Icon(CampusIcons.Refresh, "Atualizar situação")
         }
     }
 }
@@ -138,10 +135,10 @@ private fun Attachments(content: SubmissionContent, idle: Boolean, open: (Submis
             val kind = remember(file) { file.previewKind() }
             val name = file.name.ifBlank { "Anexo" }
             val icon = when (kind) {
-                PreviewType.PDF -> Icons.Rounded.PictureAsPdf
-                PreviewType.IMAGE -> Icons.Rounded.Image
-                PreviewType.TEXT -> Icons.Rounded.Description
-                null -> Icons.Rounded.AttachFile
+                PreviewType.PDF -> CampusIcons.PictureAsPdf
+                PreviewType.IMAGE -> CampusIcons.Image
+                PreviewType.TEXT -> CampusIcons.Description
+                null -> CampusIcons.AttachFile
             }
             val info = remember(file, kind) {
                 listOfNotNull(when {
@@ -163,7 +160,7 @@ private fun Attachments(content: SubmissionContent, idle: Boolean, open: (Submis
                         Text(name, style = type.titleSmall, fontWeight = SemiBold)
                         Text(info, style = type.bodySmall, color = colors.onSurfaceVariant)
                     }
-                    if (kind != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
+                    if (kind != null) Icon(CampusIcons.AutoMirrored.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
                 }
             }
         }

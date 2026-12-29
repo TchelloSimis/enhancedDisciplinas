@@ -6,9 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
@@ -144,19 +141,19 @@ private val memorySaver=listSaver<PaperMemory,Any>(save={ m ->
 @Composable private fun DocumentBar(title:String,b:PaperSession?,onClose:()->Unit,onSave:()->Unit,saving:Boolean){
     var options by remember { mutableStateOf(false) };var list by remember {mutableStateOf(false)}
     Row(Modifier.fillMaxWidth().padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
-        IconButton(onClose){Icon(Icons.Rounded.Close,"Fechar PDF")}
+        IconButton(onClose){Icon(CampusIcons.Close,"Fechar PDF")}
         Text(title,Modifier.weight(1f),style=type.titleMedium,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
-        if(b?.hasBack==true)IconButton(b::returnToLink){Icon(Icons.AutoMirrored.Rounded.Undo,"Voltar ao link")}
-        if(b?.advanced==true)IconButton({b.find=true}) {Icon(Icons.Rounded.Search,"Pesquisar no PDF")}
-        IconButton(onSave,enabled=!saving){if(saving)CircularProgressIndicator(Modifier.size(22.dp).semantics{contentDescription="Salvando PDF"},strokeWidth=2.dp) else Icon(Icons.Rounded.Download,"Salvar PDF")}
+        if(b?.hasBack==true)IconButton(b::returnToLink){Icon(CampusIcons.AutoMirrored.Undo,"Voltar ao link")}
+        if(b?.advanced==true)IconButton({b.find=true}) {Icon(CampusIcons.Search,"Pesquisar no PDF")}
+        IconButton(onSave,enabled=!saving){if(saving)CircularProgressIndicator(Modifier.size(22.dp).semantics{contentDescription="Salvando PDF"},strokeWidth=2.dp) else Icon(CampusIcons.Download,"Salvar PDF")}
         if(b!=null)Box {
-            IconButton({options=true}){Icon(Icons.Rounded.MoreVert,"Opções de leitura")}
+            IconButton({options=true}){Icon(CampusIcons.MoreVert,"Opções de leitura")}
             DropdownMenu(options,{options=false}){
-                DropdownMenuItem({Text("Tela cheia")},{options=false;b.chrome=false},leadingIcon={Icon(Icons.Rounded.Fullscreen,null)})
+                DropdownMenuItem({Text("Tela cheia")},{options=false;b.chrome=false},leadingIcon={Icon(CampusIcons.Fullscreen,null)})
                 if(b.advanced){
-                    DropdownMenuItem({Text("Texto da página")},{options=false;b.readText()},enabled=!b.loadingText,leadingIcon={Icon(Icons.Rounded.TextFields,null)})
+                    DropdownMenuItem({Text("Texto da página")},{options=false;b.readText()},enabled=!b.loadingText,leadingIcon={Icon(CampusIcons.TextFields,null)})
                 }
-                if(!b.links[b.page].isNullOrEmpty())DropdownMenuItem({Text("Links da página")},{options=false;list=true},leadingIcon={Icon(Icons.Rounded.Link,null)})
+                if(!b.links[b.page].isNullOrEmpty())DropdownMenuItem({Text("Links da página")},{options=false;list=true},leadingIcon={Icon(CampusIcons.Link,null)})
             }
             if(list) CampusAlert(onDismissRequest={list=false},title={Text("Links da página")},text={
                 Column(Modifier.verticalScroll(rememberScrollState())){
@@ -179,11 +176,11 @@ private val memorySaver=listSaver<PaperMemory,Any>(save={ m ->
             contentDescription="Ir para página";stateDescription="Página ${b.page+1} de ${b.count}"
         },contentPadding=PaddingValues(horizontal=14.dp)) {Text("${b.page+1} / ${b.count}",style=type.labelLarge)}
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState(),reverseScrolling=true),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.End){
-            IconButton({b.zoomTo(b.zoom/1.6f)},enabled=b.zoom>1f){Icon(Icons.Rounded.Remove,"Diminuir zoom")}
+            IconButton({b.zoomTo(b.zoom/1.6f)},enabled=b.zoom>1f){Icon(CampusIcons.Remove,"Diminuir zoom")}
             TextButton({b.zoomTo(1f)},Modifier.heightIn(min=48.dp).semantics {contentDescription="Ajustar à largura"}){
                 Text("${(b.zoom*100).roundToInt()}%",style=type.labelLarge)
             }
-            IconButton({b.zoomTo(b.zoom*1.6f)},enabled=b.zoom<32f){Icon(Icons.Rounded.Add,"Aumentar zoom")}
+            IconButton({b.zoomTo(b.zoom*1.6f)},enabled=b.zoom<32f){Icon(CampusIcons.Add,"Aumentar zoom")}
         }
     }
     if(jump)PageDialog(b.count,{jump=false}){jump=false;b.go(it)}
@@ -193,15 +190,15 @@ private fun PaperSession.closeFind(){stopSearch();find=false;query="";chrome=tru
 @Composable private fun SearchStrip(b:PaperSession){
     val focus=remember{FocusRequester()};val manager=LocalFocusManager.current
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-        IconButton({b.closeFind()}){Icon(Icons.Rounded.Close,"Fechar pesquisa")}
+        IconButton({b.closeFind()}){Icon(CampusIcons.Close,"Fechar pesquisa")}
         TextField(b.query,{if(it.length<=120)b.search(it)},Modifier.weight(1f).focusRequester(focus),singleLine=true,
             placeholder={Text("Pesquisar",maxLines=1)},keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
             keyboardActions=KeyboardActions(onSearch={manager.clearFocus();b.showHit(maxOf(0,b.index))}),
             colors=TextFieldDefaults.colors(focusedContainerColor=c.surface,unfocusedContainerColor=c.surface))
         if(b.searching)CircularProgressIndicator(Modifier.padding(6.dp).size(18.dp),strokeWidth=2.dp)
         if(b.hits.isNotEmpty())Text("${b.index+1}/${b.hits.size}${if(b.partial)"+" else ""}",style=type.labelMedium)
-        IconButton({manager.clearFocus();b.showHit(b.index-1)},enabled=b.hits.isNotEmpty()){Icon(Icons.Rounded.KeyboardArrowUp,"Resultado anterior")}
-        IconButton({manager.clearFocus();b.showHit(b.index+1)},enabled=b.hits.isNotEmpty()){Icon(Icons.Rounded.KeyboardArrowDown,"Próximo resultado")}
+        IconButton({manager.clearFocus();b.showHit(b.index-1)},enabled=b.hits.isNotEmpty()){Icon(CampusIcons.KeyboardArrowUp,"Resultado anterior")}
+        IconButton({manager.clearFocus();b.showHit(b.index+1)},enabled=b.hits.isNotEmpty()){Icon(CampusIcons.KeyboardArrowDown,"Próximo resultado")}
     }
     if(!b.searching && b.query.isNotBlank() && b.hits.isEmpty())Text(if(b.partial)"Busca incompleta" else "Nenhum resultado",Modifier.padding(horizontal=16.dp,vertical=6.dp),style=type.bodyMedium)
     LaunchedEffect(focus){focus.requestFocus()}

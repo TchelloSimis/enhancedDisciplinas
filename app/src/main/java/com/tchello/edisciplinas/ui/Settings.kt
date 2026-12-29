@@ -6,8 +6,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.selection.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -209,7 +207,7 @@ import com.tchello.edisciplinas.ui.Setting.*
             }
             if (warning != null) Text(warning, color = c.error, style = type.bodyMedium)
         }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(21.dp), tint = c.primary)
+        Icon(CampusIcons.AutoMirrored.KeyboardArrowRight, null, Modifier.size(21.dp), tint = c.primary)
     }
 }
 

@@ -102,8 +102,9 @@ internal class StudyPager(val pager: PagerState, private val scope: CoroutineSco
     }
 
     fun move(page: Int, fromDock: Boolean = false) {
-        if (travel?.isActive == true && destination == page) return
+        // A shortcut may already be moving here. Coalesce travel, not the first dock tap.
         val index = arrivals.tap(page, fromDock)
+        if (travel?.isActive == true && destination == page) return
         if (!fromDock && playing != index) silence()
         if (atRest() && page == confirmed && travel?.isActive != true) {
             observe(page, true)

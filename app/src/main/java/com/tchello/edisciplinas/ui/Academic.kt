@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -97,9 +94,9 @@ private fun readBytes(data:ByteArray,type:PreviewType?):Preview {
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.padding(8.dp),verticalAlignment=Alignment.CenterVertically) {
-            IconButton(close){Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Voltar")}
+            IconButton(close){Icon(CampusIcons.AutoMirrored.ArrowBack,"Voltar")}
             Text(entry.title,Modifier.weight(1f).semantics { heading() },style=type.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
-            IconButton(save,enabled=!saving && view is Preview.Lines){Icon(Icons.Rounded.Download,"Salvar arquivo")}
+            IconButton(save,enabled=!saving && view is Preview.Lines){Icon(CampusIcons.Download,"Salvar arquivo")}
         }
         Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center) {
             when(val current=view) {

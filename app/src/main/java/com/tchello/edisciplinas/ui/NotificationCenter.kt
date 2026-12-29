@@ -7,8 +7,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -61,7 +59,7 @@ import com.tchello.edisciplinas.*
                 Column(Modifier.widthIn(max = 700.dp).fillMaxSize().semantics { paneTitle = "Notificações" }) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(::dismiss, Modifier.focusRequester(closeFocus), enabled = state.canClose) { Icon(Icons.Rounded.Close, "Fechar notificações") }
+                        IconButton(::dismiss, Modifier.focusRequester(closeFocus), enabled = state.canClose) { Icon(CampusIcons.Close, "Fechar notificações") }
                         Text("Notificações", Modifier.weight(1f).semantics { heading() }, style = type.titleLarge)
                     }
                     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(20.dp),
@@ -122,7 +120,7 @@ import com.tchello.edisciplinas.*
                             color = if (dirty) c.primary else c.onSurfaceVariant)
                     }
                 }
-                Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                Icon(if (expanded) CampusIcons.ExpandLess else CampusIcons.ExpandMore, null)
             }
             if (campus.ruleDrafts.receipt == (course.id to true)) {
                 Text("Preferências salvas", Modifier.padding(horizontal = 18.dp).semantics { liveRegion = LiveRegionMode.Polite },

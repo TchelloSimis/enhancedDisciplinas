@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -99,7 +97,7 @@ internal fun kindName(kind:String)=when(kind){
                 if (e.pdf != null) FilledTonalButton(save, modifier.heightIn(min = 56.dp), enabled = !campus.saving) {
                     Text(if (campus.saving) "Salvando…" else "Salvar PDF")
                 } else FilledTonalIconButton(save, enabled = !campus.saving, modifier = Modifier.size(52.dp)) {
-                    Icon(Icons.Rounded.Download, if (e.isPhoto()) "Salvar imagem" else "Salvar arquivo")
+                    Icon(CampusIcons.Download, if (e.isPhoto()) "Salvar imagem" else "Salvar arquivo")
                 }
             }
             if (stack) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
