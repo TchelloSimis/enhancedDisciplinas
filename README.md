@@ -4,7 +4,7 @@
 
 <p align="center">Um cliente Android independente para o <a href="https://edisciplinas.usp.br/">e-Disciplinas da USP</a>.</p>
 
-<p align="center"><a href="https://github.com/TchelloSimis/enhancedDisciplinas/releases/download/v1.0.0-beta.4/eDisciplinas-1.0.0-beta.4.apk"><strong>Baixar o APK · 1.0 beta 4</strong></a>　·　<a href="docs/guia.md">Guia de uso</a>　·　<a href="docs/privacidade.md">Privacidade</a>　·　<a href="CONTRIBUTING.md">Contribuir</a></p>
+<p align="center"><a href="https://github.com/TchelloSimis/enhancedDisciplinas/releases/download/v1.0.0-beta.5/eDisciplinas-1.0.0-beta.5.apk"><strong>Baixar o APK · 1.0 beta 5</strong></a>　·　<a href="docs/guia.md">Guia de uso</a>　·　<a href="docs/privacidade.md">Privacidade</a>　·　<a href="CONTRIBUTING.md">Contribuir</a></p>
 
 Em **Ajustes → Tema**, escolha **Sistema**, **Claro** ou **Escuro**. Em **Atualizações**, consulte versões estáveis do GitHub ou desative a busca automática.
 
